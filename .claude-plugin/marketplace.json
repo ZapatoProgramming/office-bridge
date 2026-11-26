@@ -1,0 +1,12 @@
+{
+  "name": "office-bridge",
+  "owner": { "name": "Office Bridge" },
+  "metadata": { "description": "Live editing of open Office documents for coding agents." },
+  "plugins": [
+    {
+      "name": "office-bridge",
+      "source": "./plugins/claude-code",
+      "description": "Edit the Word documents you have open, live, through Office.js — no temporary files."
+    }
+  ]
+}

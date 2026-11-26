@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "office": {
+      "command": "office-bridge",
+      "args": ["mcp"]
+    }
+  }
+}

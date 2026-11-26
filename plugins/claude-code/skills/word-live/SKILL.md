@@ -1,0 +1,117 @@
+---
+name: word-live
+description: Edit the Word documents the user has open, live, through the Office Bridge tools (no temporary files, no unzipping .docx). Use whenever the user asks to write, draft, edit, review, restructure, format, shorten, count pages of or export a Word document, or to start one blank or based on another document, while Word is open on this computer.
+---
+
+# Editing Word documents live with Office Bridge
+
+The user has Word open and watches every change appear as you make it. You work through the
+`office` MCP tools only.
+
+## Never
+
+- Never create temporary files or scripts, unzip a `.docx`, or use python-docx, docx, pandoc or
+  similar on a document that is open in Word. If a tool can't do something, say so.
+- Never save the document unless the user asks (`save_document`).
+- Never overwrite text the user just typed: `STALE_BLOCK` means re-read, and `force: true` only
+  after the user agrees.
+
+## Start
+
+1. `list_documents`.
+   - None connected: ask the user to open the document in Word and click **Home → Office Bridge**.
+     Don't look for workarounds with files.
+   - Several connected: pass `doc` on every call. If it isn't obvious which one the user means,
+     ask.
+   - `cloud: true`: before the first edit, tell the user once that AutoSave may save each change
+     to the file immediately.
+2. Read before you write. For a long document, call `read_document` with `detail: "outline"`,
+   then read only the ranges you need (`from`/`to`). Use `detail: "full"` (inline formatting)
+   only on small ranges.
+3. Ids such as `p12` or `t3` last for the current Word session. After Word reopens the document,
+   read again.
+
+## Writing style
+
+Each document can have its own writing style, and each section can have its own variation.
+They are stored inside the document, so any agent or session can pick them up.
+
+1. Before drafting or rewriting prose, call `get_metadata` with key `writing_style`.
+2. If it's missing, ask the user, in their language, what writing style the document should have.
+   Ask an open question with no menu of options. Save the answer:
+   `set_metadata(key: "writing_style", value: JSON.stringify({ default: "<their description>", sections: {} }))`.
+3. If it exists, follow it without asking again, and mention in one line which style you're using.
+4. When writing inside a section, use `sections["<heading text>"]` if present, otherwise
+   `default`.
+5. When the user asks for a different style in one section, add or update that section's entry.
+   When they change the overall style, update `default`. Nothing here is fixed. If you rename a
+   heading, move its entry to the new text.
+
+The style is saved with the file when the user saves the document. Until then it lives only in
+the open document.
+
+## Editing
+
+- Group related changes into one `apply_edits` call. The whole batch is validated first. If an op
+  fails, the batch rolls back by default.
+- Use the document's own styles: `list_styles`. Built-in ids such as `Heading1`, `Title`, `Quote`,
+  `Caption`, `TableGrid` and `GridTable4_Accent1` work in any Word language. A style that doesn't
+  exist is an error, never a silent substitution.
+- Headings carry the document's numbering. Don't type "1.2" into heading text if the style already
+  numbers it.
+- Prefer `md` for inline formatting: `"**Lead-in:** rest of the sentence"`. Use `runs` only for
+  formatting `md` can't express (color, size, font, highlight, character style).
+- To change a table's content, use `update_table`, never `replace`: it keeps the table's borders,
+  shading and widths. Pass `cells` (`{ "row": 1, "col": 2, "text": "…" }`, counting from 0) for a few
+  cells, or `rows` with the whole table as `read_document` returned it, edited. With `rows`, rows and
+  columns are added or removed at the end, and cells whose text you didn't change are left alone.
+- `follow` scrolls Word to your last edit, unless the user is active. The result says
+  `follow_skipped` when it held back.
+
+```jsonc
+// apply_edits
+{ "ops": [
+  { "op": "insert", "position": "after", "anchor": "p12", "blocks": [
+    { "type": "heading", "level": 2, "text": "Results" },
+    { "type": "paragraph", "md": "We measured **three** things." },
+    { "type": "list_item", "kind": "bullet", "md": "**Speed:** 2× faster" },
+    { "type": "table", "header_rows": 1, "style": "GridTable4_Accent1", "rows": [
+      [{ "text": "Metric" }, { "text": "Value" }],
+      [{ "text": "Speed" }, { "text": "2×" }] ] },
+    { "type": "paragraph", "style": "Caption", "md": "*Note.* Values from the last run." } ] },
+  { "op": "update", "id": "p20", "md": "Rewritten sentence." },
+  { "op": "update_table", "id": "t2", "cells": [{ "row": 1, "col": 1, "text": "36.9" }] },
+  { "op": "delete", "from": "p31", "to": "p35" }
+] }
+```
+
+## Starting a document
+
+- `new_document` with no `from` opens a blank document. With `from` (an absolute path to a
+  `.docx`) it reuses that document's styles, theme, header, footer and logo. Ask the user what to
+  keep from it if they haven't said:
+  - `keep`: the whole text, as a starting draft;
+  - `outline`: only its headings, as a skeleton;
+  - `clear`: only the formatting.
+- `new_window` opens a new Word window. The user must click **Home → Office Bridge** in it. If the
+  result is `waiting_for_panel`, ask them to, then call `list_documents`.
+- The base document's agent metadata (such as its writing style) is not copied. If the base had a
+  `writing_style`, offer to reuse it.
+
+## Length and export
+
+- Page limit: after large changes, check with `export_pdf` without `path` (it only counts pages)
+  or `document_info`. To shorten, cut repetition first, not the explanations.
+- To give the user a PDF, call `export_pdf` with an absolute `path` they agreed to.
+
+## Undo
+
+- When the user asks to undo what you did, call `undo_last_batch`. Call it again to go back one
+  more batch.
+- If it answers `STALE_BLOCK`, tell the user which parts they edited since, and ask before
+  passing `force: true`.
+
+## Escape hatch
+
+`run_officejs` runs Office.js code in Word. Use it only when no other tool can do the job, say why
+in `reason`, and warn the user that this change can't be undone with `undo_last_batch`.

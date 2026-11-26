@@ -1,0 +1,29 @@
+{
+  "name": "@office-bridge/bridge",
+  "version": "0.1.0",
+  "description": "Office Bridge daemon and CLI: serves the Word add-in, relays MCP tool calls to open documents.",
+  "type": "module",
+  "bin": {
+    "office-bridge": "dist/cli/index.js"
+  },
+  "files": ["dist"],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-addin.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@office-bridge/core": "0.1.0",
+    "selfsigned": "^5.5.0",
+    "undici": "^8.13.1",
+    "ws": "^8.23.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

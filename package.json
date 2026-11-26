@@ -1,0 +1,23 @@
+{
+  "name": "office-bridge-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "packages/word-addin",
+    "packages/bridge"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "build": "npm run build -w @office-bridge/core && npm run build -w @office-bridge/word-addin && npm run build -w @office-bridge/bridge && node scripts/sync-agents-md.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

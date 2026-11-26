@@ -1,0 +1,7 @@
+{
+  "name": "office-bridge",
+  "version": "0.1.0",
+  "description": "Edit the Word documents you have open, live, through Office.js — no temporary files. Requires `office-bridge setup` once.",
+  "author": { "name": "Office Bridge" },
+  "keywords": ["word", "office", "docx", "office.js", "mcp"]
+}

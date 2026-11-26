@@ -1,0 +1,101 @@
+import type { ApplyRequest, ApplyResult, DocInfo, DocumentHost, RevertResult } from "../src/kernel/host.js";
+import type { Capabilities, Hello } from "../src/kernel/protocol.js";
+import type { ContentMode, ReadResult, StyleInfo } from "../src/hosts/word/model.js";
+
+export const ALL_CAPS: Capabilities = { api16: true, pages: true, pdf: true, hiddenDocument: true, insertFile: true };
+
+export function hello(overrides: Partial<Hello> = {}): Hello {
+  return {
+    protocol: 1,
+    app: "word",
+    addinVersion: "0.1.0",
+    platform: "Mac",
+    url: "/Users/test/doc.docx",
+    title: "doc.docx",
+    sessionKey: "s-1",
+    capabilities: ALL_CAPS,
+    ...overrides,
+  };
+}
+
+/** A DocumentHost that records calls and answers with configurable values. */
+export class FakeHost implements DocumentHost {
+  calls: Array<{ method: string; args: unknown }> = [];
+  styles: StyleInfo[] = [{ name: "Normal", builtIn: true, type: "paragraph" }];
+  infoValue: DocInfo = {
+    title: "doc.docx",
+    url: "/Users/test/doc.docx",
+    empty: false,
+    saved: true,
+    sections: 1,
+    headers_footers: [],
+    metadata_keys: [],
+    metadata_unsaved: false,
+  };
+  applyImpl: (req: ApplyRequest) => Promise<ApplyResult> = async (req) => ({
+    applied: req.ops.length,
+    results: req.ops.map(() => ({ created: [] })),
+    record: { steps: ["fake"] },
+  });
+  revertImpl: (record: unknown, force: boolean) => Promise<RevertResult> = async () => ({ restored: [], removed: [] });
+  metadata: Record<string, string> = {};
+  pdf = { base64: "JVBERi0=" };
+
+  private log(method: string, args?: unknown) {
+    this.calls.push({ method, args });
+  }
+  called(method: string): number {
+    return this.calls.filter((c) => c.method === method).length;
+  }
+
+  async info() {
+    this.log("info");
+    return this.infoValue;
+  }
+  async read(req: unknown): Promise<ReadResult> {
+    this.log("read", req);
+    return { container: "body", detail: "text", blocks: [] };
+  }
+  async listStyles() {
+    this.log("listStyles");
+    return this.styles;
+  }
+  async apply(req: ApplyRequest) {
+    this.log("apply", req);
+    return this.applyImpl(req);
+  }
+  async revert(req: { record: unknown; force: boolean }) {
+    this.log("revert", req);
+    return this.revertImpl(req.record, req.force);
+  }
+  async exportPdf() {
+    this.log("exportPdf");
+    return this.pdf;
+  }
+  async getMetadata() {
+    this.log("getMetadata");
+    return { ...this.metadata };
+  }
+  async setMetadata(key: string, value: string | null) {
+    this.log("setMetadata", { key, value });
+    if (value === null) delete this.metadata[key];
+    else this.metadata[key] = value;
+  }
+  async clearMetadata() {
+    this.log("clearMetadata");
+    this.metadata = {};
+  }
+  async save() {
+    this.log("save");
+  }
+  async runScript(code: string) {
+    this.log("runScript", code);
+    return { ok: true };
+  }
+  async createDocument(req: { base64?: string; content: ContentMode }) {
+    this.log("createDocument", req);
+  }
+  async loadBase(req: { base64: string; content: ContentMode }) {
+    this.log("loadBase", req);
+  }
+}
