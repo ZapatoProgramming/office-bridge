@@ -20,7 +20,7 @@ overwrite text you're typing.
 ## Install
 
 ```sh
-git clone <repository-url> office-bridge
+git clone https://github.com/ZapatoProgramming/office-bridge.git office-bridge
 cd office-bridge
 npm install
 npm run build
