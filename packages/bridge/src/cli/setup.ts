@@ -9,9 +9,20 @@ import { renderManifest } from "./manifest.js";
 import { MANIFEST_TEMPLATE, VERSION } from "./paths.js";
 import { MAC_FILE, MAC_WORD_DOCUMENTS, SideloadBlocked, sideload, sideloadState, unsideload } from "./sideload.js";
 
-const say = (s: string) => console.log(s);
+const print = (s: string) => console.log(s);
+let say = print;
 
-export async function setup(args: string[]): Promise<void> {
+/** `say` receives each line of output: the console from the CLI, the tool result from the setup MCP server. */
+export async function setup(args: string[], out: (line: string) => void = print): Promise<void> {
+  say = out;
+  try {
+    await runSetup(args);
+  } finally {
+    say = print;
+  }
+}
+
+async function runSetup(args: string[]): Promise<void> {
   const portArg = args.indexOf("--port");
   const port = portArg >= 0 ? Number.parseInt(args[portArg + 1] ?? "", 10) : undefined;
   if (port !== undefined && !(port > 1024 && port < 65536)) throw new Error("--port must be between 1025 and 65535");

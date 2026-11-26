@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Office Bridge</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <script type="module" crossorigin src="./assets/taskpane-vK59dtDy.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/taskpane-BrEqScZY.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Office Bridge</h1>
+        <span id="doc-id" class="doc-id" hidden></span>
+      </header>
+      <p id="status" class="status" data-kind="connecting" role="status" aria-live="polite">Starting…</p>
+      <section aria-labelledby="activity-title">
+        <h2 id="activity-title">Recent agent activity</h2>
+        <ol id="activity" class="activity"></ol>
+      </section>
+      <p class="hint">Keep this panel open while your agent works. Use Word's Undo or ask the agent to undo its last batch.</p>
+    </main>
+  </body>
+</html>

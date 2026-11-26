@@ -2,8 +2,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { existsSync } from "node:fs";
 import { loadConfig, readOrCreateToken } from "../config.js";
-import { certPaths, trustedFetch } from "../tls.js";
+import { certPaths, isCaTrusted, trustedFetch } from "../tls.js";
 import { ensureDaemon } from "./daemon-control.js";
+import { VERSION } from "./paths.js";
+import { createSetupServer, setupNeeded } from "./setup-server.js";
+import { setup } from "./setup.js";
+import { sideloadState } from "./sideload.js";
 import { relayMessages } from "./relay.js";
 
 const log = (...args: unknown[]) => console.error("[office-bridge]", ...args);
@@ -13,10 +17,20 @@ const log = (...args: unknown[]) => console.error("[office-bridge]", ...args);
  * to the shared daemon, starting it if needed. stdout carries MCP only.
  */
 export async function runShim(): Promise<void> {
-  if (!existsSync(certPaths().caCert)) {
-    throw new Error("Office Bridge is not set up on this computer. Run: office-bridge setup");
+  const config = loadConfig();
+  const caExists = existsSync(certPaths().caCert);
+  const state = {
+    caExists,
+    trusted: caExists && isCaTrusted(),
+    addin: config.addinId ? sideloadState(config.addinId) : ("missing" as const),
+  };
+  if (setupNeeded(state)) {
+    // Not set up yet: offer the agent a setup tool instead of Word tools that couldn't work.
+    log("not set up on this computer; serving the setup tool");
+    await createSetupServer((say) => setup([], say), VERSION).connect(new StdioServerTransport());
+    return;
   }
-  const { port } = loadConfig();
+  const { port } = config;
   await ensureDaemon();
 
   const stdio = new StdioServerTransport();

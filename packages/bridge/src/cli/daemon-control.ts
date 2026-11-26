@@ -26,10 +26,15 @@ export async function health(port: number, timeoutMs = 1500): Promise<Health | u
   }
 }
 
-/** Starts the daemon in the background unless it already answers. */
+/**
+ * Starts the daemon in the background unless it already answers. A daemon from another version
+ * (an updated plugin, or the CLI next to it) is restarted, so agents and the panel get this build.
+ */
 export async function ensureDaemon(): Promise<void> {
   const { port } = loadConfig();
-  if (await health(port)) return;
+  const running = await health(port);
+  if (running?.version === VERSION) return;
+  if (running) await stopDaemon();
 
   ensureHome();
   const out = openSync(join(bridgePaths().logs, "daemon.out"), "a");

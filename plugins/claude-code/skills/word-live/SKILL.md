@@ -18,6 +18,9 @@ The user has Word open and watches every change appear as you make it. You work 
 
 ## Start
 
+0. If the only Office Bridge tool is `setup`, it isn't set up on this computer yet. Tell the user it
+   will trust a local certificate (their system asks them to confirm) and install the Word add-in,
+   call `setup`, and pass on the steps it returns.
 1. `list_documents`.
    - None connected: ask the user to open the document in Word and click **Home → Office Bridge**.
      Don't look for workarounds with files.

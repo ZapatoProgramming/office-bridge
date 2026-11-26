@@ -97,15 +97,25 @@ export function leafExpiry(): Date | undefined {
 
 const loginKeychain = () => join(homedir(), "Library", "Keychains", "login.keychain-db");
 
-/** Adds the local CA to the current user's trust store. The OS asks the user to confirm. */
+function quietly(cmd: string, args: string[]): void {
+  try {
+    execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    const detail = ((e as { stderr?: Buffer }).stderr?.toString() || (e as { stdout?: Buffer }).stdout?.toString() || "").trim();
+    throw new Error(`Could not trust the Office Bridge certificate (${cmd}${detail ? `: ${detail}` : ""}). Run setup again and confirm.`);
+  }
+}
+
+/**
+ * Adds the local CA to the current user's trust store. The OS asks the user to confirm in a dialog.
+ * Output is captured, not inherited: setup also runs inside the MCP server, where stdout is the protocol.
+ */
 export function trustCa(): void {
   const { caCert } = certPaths();
   if (process.platform === "darwin") {
-    execFileSync("security", ["add-trusted-cert", "-r", "trustRoot", "-k", loginKeychain(), caCert], {
-      stdio: "inherit",
-    });
+    quietly("security", ["add-trusted-cert", "-r", "trustRoot", "-k", loginKeychain(), caCert]);
   } else if (process.platform === "win32") {
-    execFileSync("certutil", ["-user", "-addstore", "-f", "Root", caCert], { stdio: "inherit" });
+    quietly("certutil", ["-user", "-addstore", "-f", "Root", caCert]);
   } else {
     throw new Error(`Trust ${caCert} as a root certificate in your system and browser, then re-run setup.`);
   }

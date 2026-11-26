@@ -15,39 +15,34 @@ overwrite text you're typing.
 ## Requirements
 
 - Word for Microsoft 365 on macOS or Windows, a recent version. Tested on Word for Mac.
-- [Node.js](https://nodejs.org) 22.19 or newer.
+- [Node.js](https://nodejs.org) 22.19 or newer, with `node` on your PATH.
 
-## Install
+## Install in Claude Code
+
+1. Add the plugin:
+
+   ```
+   /plugin marketplace add ZapatoProgramming/office-bridge
+   /plugin install office-bridge@office-bridge
+   ```
+
+2. Start a new session and ask Claude: **"Set up Office Bridge."** Claude creates a certificate for
+   `localhost` and your system asks you to trust it. Word only loads add-ins over HTTPS. Then Claude
+   installs the Word add-in. On a Mac, if macOS blocks copying the add-in into Word's folder, Finder
+   opens with the steps to copy it yourself.
+3. Quit Word completely, open it again, open a document and click **Home → Office Bridge**.
+4. In Claude Code, run `/mcp` and reconnect `office`, or start a new session.
+
+## Install for other agents
 
 ```sh
-git clone https://github.com/ZapatoProgramming/office-bridge.git office-bridge
-cd office-bridge
-npm install
-npm run build
-cd packages/bridge && npm link && cd ../..   # puts the office-bridge command on your PATH
-office-bridge setup
+git clone https://github.com/ZapatoProgramming/office-bridge.git
+node office-bridge/plugins/claude-code/server/office-bridge.mjs setup
 ```
 
-`setup` creates a certificate for `localhost` and asks your system to trust it. Word only loads
-add-ins over HTTPS. Then it installs the add-in in Word. On a Mac, if macOS blocks it from copying
-the add-in into Word's folder, it opens Finder and prints the steps to copy the file yourself.
-
-Then quit Word completely, open it again, open a document and click **Home → Office Bridge**.
-
-### Connect your agent
-
-**Claude Code:** add the plugin, then start a new session:
-
-```
-/plugin marketplace add /path/to/office-bridge
-/plugin install office-bridge@office-bridge
-```
-
-**Other agents:** add an MCP server whose command is `office-bridge mcp`. See
+No build is needed. Then add an MCP server to your agent with the command `node` and the arguments
+`/full/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs mcp`. See
 [integrations/README.md](integrations/README.md) for Codex, Gemini CLI and Cursor.
-
-If you installed Node with nvm and the agent can't find `office-bridge`, use the full path that
-`which office-bridge` prints.
 
 ## Use
 
@@ -63,20 +58,24 @@ Nothing is saved to disk unless you ask.
 
 ## Commands
 
+Run them with `node /path/to/office-bridge.mjs <command>`, or as `office-bridge <command>` if you
+installed from source.
+
 | Command | What it does |
 |---|---|
-| `office-bridge setup` | Installs or repairs the certificate and the add-in |
-| `office-bridge status` | Shows the state of the daemon, the certificate and the add-in |
-| `office-bridge start` / `stop` | Starts or stops the background daemon (agents start it on their own) |
-| `office-bridge uninstall` | Removes the add-in, the certificate and `~/.office-bridge` |
+| `setup` | Installs or repairs the certificate and the add-in |
+| `status` | Shows the state of the daemon, the certificate and the add-in |
+| `start` / `stop` | Starts or stops the background daemon (agents start it on their own) |
+| `uninstall` | Removes the add-in, the certificate and `~/.office-bridge` |
 
 ## Troubleshooting
 
-- **The panel says Office Bridge isn't running.** Start your agent, or run `office-bridge start`.
-- **The panel is blank or shows a certificate error.** Run `office-bridge status`, then
-  `office-bridge setup` again.
+- **The panel says Office Bridge isn't running.** Start your agent, or run `start`.
+- **The panel is blank or shows a certificate error.** Run `status`, then `setup` again.
 - **The add-in isn't in Word.** Quit Word completely and reopen it. On Mac, also look under
   **Home → Add-ins**.
+- **The agent can't start the server.** It needs `node` on the PATH it was launched with. If you use
+  nvm, start the agent from a terminal, or use the full path that `which node` prints.
 - **Logs** are in `~/.office-bridge/logs/`.
 
 ## Security
@@ -84,14 +83,19 @@ Nothing is saved to disk unless you ask.
 Everything runs on your computer. The daemon only listens on `127.0.0.1`. Only the add-in's own page
 can connect to it, and agents need a token stored in `~/.office-bridge/` that only you can read. The
 certificate authority that `setup` trusts is created on your computer and is used only for
-`localhost`. `office-bridge uninstall` removes it.
+`localhost`. `uninstall` removes it.
 
 ## Development
 
 ```sh
-npm run build      # every package
+npm install
+npm run build      # every package, plus the plugin bundle in plugins/claude-code/server/
 npm test           # unit tests
+cd packages/bridge && npm link   # optional: the office-bridge command, from source
 ```
+
+`npm run build` regenerates `plugins/claude-code/server/`, the bundle the plugin runs. Commit it
+along with the code, because the plugin installs straight from the repository without building.
 
 The code is split into three packages:
 

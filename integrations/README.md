@@ -1,13 +1,16 @@
 # Using Office Bridge from other agents
 
-Office Bridge is a plain MCP server over stdio. Any agent that speaks MCP can use it with the
-same command:
+Office Bridge is a plain MCP server over stdio. After cloning the repository, every agent runs the
+same command. Replace `/path/to/office-bridge` with the folder you cloned:
 
 ```
-office-bridge mcp
+node /path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs mcp
 ```
 
-Run `office-bridge setup` once on the computer first (see the main README).
+If you installed from source with `npm link`, `office-bridge mcp` works too.
+
+Run `setup` once on the computer first (see the main README). If you don't, the server only offers a
+`setup` tool, which the agent can call for you.
 
 Then give the agent the usage rules:
 
@@ -25,8 +28,8 @@ even without either of these.
 
 ```toml
 [mcp_servers.office]
-command = "office-bridge"
-args = ["mcp"]
+command = "node"
+args = ["/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs", "mcp"]
 ```
 
 ## Gemini CLI
@@ -36,7 +39,10 @@ args = ["mcp"]
 ```json
 {
   "mcpServers": {
-    "office": { "command": "office-bridge", "args": ["mcp"] }
+    "office": {
+      "command": "node",
+      "args": ["/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs", "mcp"]
+    }
   }
 }
 ```
@@ -48,16 +54,19 @@ args = ["mcp"]
 ```json
 {
   "mcpServers": {
-    "office": { "command": "office-bridge", "args": ["mcp"] }
+    "office": {
+      "command": "node",
+      "args": ["/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs", "mcp"]
+    }
   }
 }
 ```
 
 ## Anything else
 
-Configure a stdio MCP server whose command is `office-bridge` with the argument `mcp`. Several
-agents can run at the same time: they share one background daemon and see the same open
-documents.
+Configure a stdio MCP server whose command is `node` with the arguments
+`/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs mcp`. Several agents can run at
+the same time: they share one background daemon and see the same open documents.
 
-Configuration formats change between agent versions. If one of these snippets stops working,
-check that agent's MCP documentation; the command itself stays the same.
+Configuration formats change between agent versions. If one of these snippets stops working, check
+that agent's MCP documentation; the command itself stays the same.

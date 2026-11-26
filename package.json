@@ -11,7 +11,7 @@
     "node": ">=22.19"
   },
   "scripts": {
-    "build": "npm run build -w @office-bridge/core && npm run build -w @office-bridge/word-addin && npm run build -w @office-bridge/bridge && node scripts/sync-agents-md.mjs",
+    "build": "npm run build -w @office-bridge/core && npm run build -w @office-bridge/word-addin && npm run build -w @office-bridge/bridge && node scripts/bundle-plugin.mjs && node scripts/sync-agents-md.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present"
   },

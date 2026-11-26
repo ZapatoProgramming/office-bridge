@@ -14,7 +14,15 @@ Usage:
   office-bridge uninstall          Remove the add-in, certificate and ~/.office-bridge
 `;
 
+function checkNode(): void {
+  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+  if (major < 22 || (major === 22 && minor < 19)) {
+    throw new Error(`Office Bridge needs Node.js 22.19 or newer; this is ${process.versions.node}.`);
+  }
+}
+
 async function main(argv: string[]): Promise<void> {
+  checkNode();
   const [cmd, ...rest] = argv;
   switch (cmd) {
     case "mcp":
