@@ -1,6 +1,6 @@
 {
   "name": "@office-bridge/word-addin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Office Bridge task pane for Word: implements the document host with Office.js.",
   "type": "module",
@@ -10,7 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@office-bridge/core": "0.2.0"
+    "@office-bridge/core": "0.2.1"
   },
   "devDependencies": {
     "@types/office-js": "^1.0.618",

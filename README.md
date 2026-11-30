@@ -33,6 +33,37 @@ overwrite text you're typing.
 3. Quit Word completely and open it again.
 4. In Claude Code, run `/mcp` and reconnect `office`, or start a new session.
 
+## Install in Codex
+
+Use a recent Codex CLI (tested with `0.172.0`). Run these commands in your terminal:
+
+```sh
+codex plugin marketplace add ZapatoProgramming/office-bridge --ref main
+codex plugin add office-bridge@office-bridge
+```
+
+This installs the bundled server and the `word-live` skill. No cloning, build, or manual MCP
+configuration is needed.
+
+1. Start a new Codex session (restart the desktop app if it was open) and ask: **"Set up Office
+   Bridge."** On first setup, your system asks you to trust the local HTTPS certificate, then
+   Office Bridge installs the Word add-in.
+2. Quit Word completely and open it again.
+3. Start a new Codex session and ask it to open a local Word document. In the CLI, `/mcp` shows
+   the `office` tools.
+
+If Office Bridge `0.2.0` or later is already set up for Claude Code on this computer, you can skip the
+Word setup: both agents share the same add-in and background daemon.
+
+If `codex plugin` is unavailable, update your Codex CLI or use the
+[manual MCP setup](integrations/README.md#codex-manual-mcp-setup).
+
+To check the installation:
+
+```sh
+codex plugin list --marketplace office-bridge
+```
+
 ## Install for other agents
 
 ```sh
@@ -42,7 +73,7 @@ node office-bridge/plugins/claude-code/server/office-bridge.mjs setup
 
 No build is needed. Then add an MCP server to your agent with the command `node` and the arguments
 `/full/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs mcp`. See
-[integrations/README.md](integrations/README.md) for Codex, Gemini CLI and Cursor.
+[integrations/README.md](integrations/README.md) for manual Codex setup, Gemini CLI and Cursor.
 
 ## Update in Claude Code
 
@@ -56,6 +87,16 @@ claude plugin update office-bridge@office-bridge
 Start a new Claude Code session to load the update. When upgrading from `0.1.0` to `0.2.0`,
 ask Claude to **"Set up Office Bridge"** again, then quit Word completely and reopen it. This
 updates the Word add-in so documents can open with the panel already connected.
+
+## Update in Codex
+
+```sh
+codex plugin marketplace upgrade office-bridge
+codex plugin add office-bridge@office-bridge
+```
+
+Start a new Codex session after updating; restart the desktop app if it was open. When upgrading
+from `0.1.0`, ask Codex to **"Set up Office Bridge"** again, then restart Word.
 
 ## Use
 
@@ -121,6 +162,11 @@ along with the code, because the plugin installs straight from the repository wi
 Before publishing an update, bump the plugin manifest and package versions, update the internal
 dependencies and lockfile, and rebuild. Claude Code uses the plugin version to detect updates;
 the bridge version also lets it replace an older running daemon.
+
+The shared plugin lives in `plugins/claude-code/`. Claude reads `.claude-plugin/plugin.json` and
+`.mcp.json`; Codex reads the portable `plugin.json` and `mcp.json`. The build generates the
+portable manifest from the Claude manifest so their versions stay in sync. Commit it along with
+the bundle. Codex's MCP entry sets its working directory to the installed plugin folder.
 
 The code is split into three packages:
 

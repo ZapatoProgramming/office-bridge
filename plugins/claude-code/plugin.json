@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "office-bridge",
+  "version": "0.2.1",
+  "description": "Edit the Word documents you have open, live, through Office.js — no temporary files. After installing, ask your agent to set up Office Bridge.",
+  "author": {
+    "name": "Office Bridge"
+  },
+  "keywords": [
+    "word",
+    "office",
+    "docx",
+    "office.js",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true
+    }
+  }
+}

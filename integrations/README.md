@@ -1,5 +1,9 @@
 # Using Office Bridge from other agents
 
+For Codex, use the [two-command plugin installation](../README.md#install-in-codex). It includes
+the server and the `word-live` skill. The manual configuration below is an alternative for users
+who prefer to run from a local checkout.
+
 Office Bridge is a plain MCP server over stdio. After cloning the repository, every agent runs the
 same command. Replace `/path/to/office-bridge` with the folder you cloned:
 
@@ -22,15 +26,34 @@ Then give the agent the usage rules:
 Every agent also gets a short version of the rules from the MCP server itself (`instructions`),
 even without either of these.
 
-## Codex CLI
+## Codex: manual MCP setup
 
-`~/.codex/config.toml`
+Use this instead of the plugin installation, so `office` is registered only once. From the
+repository root, register the bundled server with an absolute path:
+
+macOS:
+
+```sh
+codex mcp add office -- node "$PWD/plugins/claude-code/server/office-bridge.mjs" mcp
+```
+
+Windows PowerShell:
+
+```powershell
+codex mcp add office -- node "$((Get-Location).Path)/plugins/claude-code/server/office-bridge.mjs" mcp
+```
+
+Alternatively, add this to `~/.codex/config.toml`, replacing the path with your checkout:
 
 ```toml
 [mcp_servers.office]
 command = "node"
 args = ["/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs", "mcp"]
 ```
+
+Start a new Codex session and ask it to set up Office Bridge if it has not been configured yet.
+Then restart Word and start a new Codex session to load the document tools. Use `/mcp` in the CLI
+to check the connection. For updates, run `git pull --ff-only` in your checkout and restart Codex.
 
 ## Gemini CLI
 
