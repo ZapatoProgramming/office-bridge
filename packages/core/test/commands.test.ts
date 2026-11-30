@@ -363,6 +363,13 @@ describe("open_document", () => {
     expect(calls).toEqual([]);
   });
 
+  it("rejects a local path that resolves to a network share", async () => {
+    const { word, calls, run } = setup();
+    word.aliases = { "C:\\a\\link.docx": "\\\\host\\share\\x.docx" };
+    expect(await codeOf(run("open_document", { path: "C:\\a\\link.docx" }))).toBe("INVALID_OP");
+    expect(calls).toEqual([]);
+  });
+
   it("accepts .DOCX and .docm and rejects other files before touching anything", async () => {
     const { registry, word, calls, run } = setup();
     word.onOpen = () => registry.attach(hello({ sessionKey: "up", url: "/a/INFORME.DOCX" }), new FakeHost());

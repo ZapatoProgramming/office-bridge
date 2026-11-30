@@ -108,13 +108,22 @@ function unpack(pkg: Uint8Array, limits: UnpackLimits): Unzipped {
   let files: Unzipped;
   let entries = 0;
   let total = 0;
+  let compressed = 0;
   try {
-    // fflate inflates each entry into a buffer of its declared size, so checking the declared
-    // sizes first bounds the memory even for a zip bomb.
+    // Checked before anything is inflated, against what fflate will really allocate: a deflated
+    // entry inflates into a buffer of its declared size, a stored one is copied at its stored size.
     files = unzipSync(pkg, {
       filter: (file) => {
+        if (file.compression === 0 && file.size !== file.originalSize) {
+          throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): its package is malformed.");
+        }
         entries += 1;
-        total += file.originalSize;
+        total += file.compression === 0 ? file.size : file.originalSize;
+        compressed += file.size;
+        if (compressed > pkg.length) {
+          // Entries can only add up to more than the file when they overlap: a crafted package.
+          throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): its package is malformed.");
+        }
         if (entries > limits.maxEntries || total > limits.maxTotalBytes) {
           throw new BridgeError("INVALID_OP", "The file is too large to add the auto-open marker to.");
         }

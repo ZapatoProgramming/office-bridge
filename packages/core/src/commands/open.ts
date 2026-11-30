@@ -15,6 +15,16 @@ const UNWRITABLE_HINT =
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
+/**
+ * Refuses UNC and device paths (\\host\share, //host/share, \\?\, \\.\): opening one connects to
+ * another machine and can hand it the user's network credentials.
+ */
+function requireLocal(path: string): void {
+  if (/^[\\/]{2}/.test(path)) {
+    throw new BridgeError("INVALID_OP", "open_document opens local files only, not network or device paths.");
+  }
+}
+
 async function samePath(ctx: CommandContext, url: string, target: string): Promise<boolean> {
   return isAbsolutePath(url) && (await ctx.word.canonical(url)) === target;
 }
@@ -34,15 +44,12 @@ export const openDocument = defineCommand({
   input: z.object({ path: z.string().describe("Absolute path of a local .docx or .docm file") }),
   async run(ctx, input) {
     requireAbsolute(input.path, "path");
-    // UNC and device paths (\\host\share, //host/share, \\?\, \\.\): opening one connects to
-    // another machine and can hand it the user's network credentials.
-    if (/^[\\/]{2}/.test(input.path)) {
-      throw new BridgeError("INVALID_OP", "open_document opens local files only, not network or device paths.");
-    }
+    requireLocal(input.path);
     if (!WORD_FILE.test(input.path)) {
       throw new BridgeError("INVALID_OP", `open_document opens Word documents (.docx or .docm), not ${fileName(input.path)}.`);
     }
     const target = await ctx.word.canonical(input.path);
+    requireLocal(target); // a link on a local disk can resolve to a share
     const name = fileName(target);
 
     const connected = await findConnected(ctx, target);

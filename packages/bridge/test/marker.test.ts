@@ -153,6 +153,30 @@ describe("markPackage", () => {
     expect(markPackage(big, OPTS, { maxEntries: 100, maxTotalBytes: 1_000_000 }).changed).toBe(true);
   });
 
+  it("counts a stored entry by the bytes it really takes, not the size it declares", () => {
+    const files = Object.fromEntries(
+      Object.entries({ ...PLAIN, "word/media/a.bin": "x".repeat(5000) }).map(([k, v]) => [k, strToU8(v)]),
+    );
+    const zip = zipSync(files, { level: 0 });
+    // Lie in the central directory: the 5000-byte stored entry says it unpacks to 1 byte.
+    const name = strToU8("word/media/a.bin");
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    for (let i = 0; i + 46 <= zip.length; i++) {
+      if (view.getUint32(i, true) !== 0x02014b50) continue;
+      const len = view.getUint16(i + 28, true);
+      if (len === name.length && zip.subarray(i + 46, i + 46 + len).every((b, j) => b === name[j])) {
+        view.setUint32(i + 24, 1, true);
+      }
+    }
+    let code: string | undefined;
+    try {
+      markPackage(zip, OPTS, { maxEntries: 100, maxTotalBytes: 4000 });
+    } catch (e) {
+      code = (e as { code?: string }).code;
+    }
+    expect(code).toBe("INVALID_OP");
+  });
+
   it("rejects bytes that aren't a .docx package", () => {
     const code = (f: () => unknown) => {
       try {

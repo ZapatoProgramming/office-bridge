@@ -6999,6 +6999,13 @@ const WORD_FILE = /\.(docx|docm)$/i;
 const WAITING_HINT = "Word opened the document but its panel hasn't connected yet. Call list_documents in a moment; if it still isn't there, ask the user to click Home → Office Bridge.";
 const UNWRITABLE_HINT = "The document opened, but Office Bridge couldn't write the auto-open marker into the file (it may be read-only or in a protected folder). Ask the user to click Home → Office Bridge in it, then call list_documents.";
 const fileName = (path) => path.split(/[\\/]/).pop() ?? path;
+/**
+* Refuses UNC and device paths (\\host\share, //host/share, \\?\, \\.\): opening one connects to
+* another machine and can hand it the user's network credentials.
+*/
+function requireLocal(path) {
+	if (/^[\\/]{2}/.test(path)) throw new BridgeError("INVALID_OP", "open_document opens local files only, not network or device paths.");
+}
 async function samePath(ctx, url, target) {
 	return isAbsolutePath(url) && await ctx.word.canonical(url) === target;
 }
@@ -7011,9 +7018,10 @@ const openDocument = defineCommand({
 	input: object$1({ path: string().describe("Absolute path of a local .docx or .docm file") }),
 	async run(ctx, input) {
 		requireAbsolute$1(input.path, "path");
-		if (/^[\\/]{2}/.test(input.path)) throw new BridgeError("INVALID_OP", "open_document opens local files only, not network or device paths.");
+		requireLocal(input.path);
 		if (!WORD_FILE.test(input.path)) throw new BridgeError("INVALID_OP", `open_document opens Word documents (.docx or .docm), not ${fileName(input.path)}.`);
 		const target = await ctx.word.canonical(input.path);
+		requireLocal(target);
 		const name = fileName(target);
 		const connected = await findConnected(ctx, target);
 		if (connected) return {
@@ -11817,10 +11825,14 @@ function unpack(pkg, limits) {
 	let files;
 	let entries = 0;
 	let total = 0;
+	let compressed = 0;
 	try {
 		files = unzipSync(pkg, { filter: (file) => {
+			if (file.compression === 0 && file.size !== file.originalSize) throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): its package is malformed.");
 			entries += 1;
-			total += file.originalSize;
+			total += file.compression === 0 ? file.size : file.originalSize;
+			compressed += file.size;
+			if (compressed > pkg.length) throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): its package is malformed.");
 			if (entries > limits.maxEntries || total > limits.maxTotalBytes) throw new BridgeError("INVALID_OP", "The file is too large to add the auto-open marker to.");
 			return true;
 		} });
