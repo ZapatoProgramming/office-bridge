@@ -44,6 +44,19 @@ No build is needed. Then add an MCP server to your agent with the command `node`
 `/full/path/to/office-bridge/plugins/claude-code/server/office-bridge.mjs mcp`. See
 [integrations/README.md](integrations/README.md) for Codex, Gemini CLI and Cursor.
 
+## Update in Claude Code
+
+Run these commands in your terminal:
+
+```sh
+claude plugin marketplace update office-bridge
+claude plugin update office-bridge@office-bridge
+```
+
+Start a new Claude Code session to load the update. When upgrading from `0.1.0` to `0.2.0`,
+ask Claude to **"Set up Office Bridge"** again, then quit Word completely and reopen it. This
+updates the Word add-in so documents can open with the panel already connected.
+
 ## Use
 
 Ask the agent to open a document ("open ~/Documents/report.docx") and it opens in Word with the
@@ -104,6 +117,10 @@ cd packages/bridge && npm link   # optional: the office-bridge command, from sou
 
 `npm run build` regenerates `plugins/claude-code/server/`, the bundle the plugin runs. Commit it
 along with the code, because the plugin installs straight from the repository without building.
+
+Before publishing an update, bump the plugin manifest and package versions, update the internal
+dependencies and lockfile, and rebuild. Claude Code uses the plugin version to detect updates;
+the bridge version also lets it replace an older running daemon.
 
 The code is split into three packages:
 

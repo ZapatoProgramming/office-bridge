@@ -1,6 +1,6 @@
 {
   "name": "office-bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Edit the Word documents you have open, live, through Office.js — no temporary files. After installing, ask Claude to set up Office Bridge.",
   "author": {
     "name": "Office Bridge"
