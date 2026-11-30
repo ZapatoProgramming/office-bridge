@@ -89,6 +89,7 @@ export async function runDaemon(): Promise<void> {
     config: { allowScripts: config.allowScripts, newDocTimeoutMs: config.newDocTimeoutMs },
     logger,
     version: VERSION,
+    addinId: config.addinId,
   });
   writeFileSync(paths.lock, String(process.pid));
 

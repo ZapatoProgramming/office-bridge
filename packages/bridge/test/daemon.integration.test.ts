@@ -54,6 +54,7 @@ async function boot(): Promise<RunningDaemon> {
     config: { allowScripts: true, newDocTimeoutMs: 100 },
     logger: silentLogger,
     version: "test",
+    addinId: "823df7f1-57bb-43f6-a499-0c88ad80c614",
   });
 }
 
@@ -144,7 +145,8 @@ describe("daemon", () => {
 
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name)).toContain("apply_edits");
-    expect(tools.tools).toHaveLength(12);
+    expect(tools.tools.map((t) => t.name)).toContain("open_document");
+    expect(tools.tools).toHaveLength(13);
 
     const res = await client.callTool({
       name: "apply_edits",

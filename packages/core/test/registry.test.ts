@@ -124,6 +124,21 @@ describe("DocumentRegistry", () => {
     await expect(r.waitForNew(new Set(), 10)).resolves.toBeUndefined();
   });
 
+  it("waitFor resolves with the first attached document that matches, ignoring others", async () => {
+    const r = new DocumentRegistry();
+    const waiting = r.waitFor(async (e) => e.hello.url === "/wanted.docx", 1000);
+    r.attach(hello({ sessionKey: "a", url: "/other.docx" }), new FakeHost());
+    r.attach(hello({ sessionKey: "b", url: "/wanted.docx" }), new FakeHost());
+    await expect(waiting).resolves.toMatchObject({ id: "doc2" });
+  });
+
+  it("waitFor resolves undefined on timeout", async () => {
+    const r = new DocumentRegistry();
+    const waiting = r.waitFor(() => false, 10);
+    r.attach(hello({ sessionKey: "a" }), new FakeHost());
+    await expect(waiting).resolves.toBeUndefined();
+  });
+
   it("numbers batches per document", () => {
     const r = new DocumentRegistry();
     const e = r.attach(hello(), new FakeHost());

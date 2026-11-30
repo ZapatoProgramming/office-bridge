@@ -29,7 +29,9 @@ export const listDocuments = defineCommand({
       ? { documents }
       : {
           documents,
-          hint: "No document is connected. Ask the user to open Word and the Office Bridge panel (Home tab).",
+          hint:
+            "No document is connected. If the user named a local .docx, call open_document with its absolute path; " +
+            "otherwise ask the user to open it in Word.",
         };
   },
 });
@@ -51,8 +53,8 @@ export const newDocument = defineCommand({
   name: "new_document",
   description:
     "Create a document, blank or based on an existing .docx (styles, theme, header, footer and logo carry over). " +
-    "mode new_window (default) opens a new Word window: the user must open the Office Bridge panel there, " +
-    "and the result says when it connected. mode into loads the base into an already connected, empty document. " +
+    "mode new_window (default) opens a new Word window whose Office Bridge panel opens and connects by itself; " +
+    "the result says when it connected. mode into loads the base into an already connected, empty document. " +
     "With `from`, `content` is required: keep (whole body as a starting draft), outline (headings only, as a skeleton) " +
     "or clear (formatting only). Agent metadata of the base is never inherited. Nothing is written to disk.",
   input: z.object({
@@ -98,7 +100,10 @@ export const newDocument = defineCommand({
       });
     }
     requireCapability(source.hello.capabilities, "hiddenDocument", source.hello.platform);
-    const base64 = input.from !== undefined ? await ctx.files.readBase64(input.from) : undefined;
+    // The marker makes the new window open its own panel; the base file on disk is never touched.
+    const base = input.from !== undefined ? await ctx.files.readBase64(input.from) : undefined;
+    const marked = base !== undefined ? ctx.marker.markBase64(base) : ctx.marker.blankBase64();
+    const base64 = marked ?? base;
     const known = new Set(ctx.registry.list().map((d) => d.id));
     const waiting = ctx.registry.waitForNew(known, ctx.config.newDocTimeoutMs);
     await ctx.registry.enqueue(source, () =>
@@ -109,8 +114,11 @@ export const newDocument = defineCommand({
       return {
         status: "waiting_for_panel",
         hint:
-          "A new Word window opened. Ask the user to open the Office Bridge panel in it (Home tab), " +
-          "then call list_documents to get its id.",
+          marked !== undefined
+            ? "A new Word window opened but its panel hasn't connected yet. Call list_documents in a moment; " +
+              "if it isn't there, ask the user to click Home → Office Bridge in it."
+            : "A new Word window opened. Ask the user to open the Office Bridge panel in it (Home tab), " +
+              "then call list_documents to get its id.",
       };
     }
     if (input.from !== undefined) await ctx.registry.enqueue(created, () => created.host.clearMetadata());

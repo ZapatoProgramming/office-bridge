@@ -114,17 +114,31 @@ export class DocumentRegistry {
 
   /** Resolves with the next document that attaches and isn't in `known`, or undefined on timeout. */
   waitForNew(known: ReadonlySet<string>, timeoutMs: number): Promise<DocEntry | undefined> {
+    return this.waitFor((e) => !known.has(e.id), timeoutMs);
+  }
+
+  /** Resolves with the first document that attaches from now on and matches, or undefined on timeout. */
+  waitFor(match: (e: DocEntry) => boolean | Promise<boolean>, timeoutMs: number): Promise<DocEntry | undefined> {
     return new Promise((resolve) => {
-      const waiter = (e: DocEntry) => {
-        if (known.has(e.id)) return;
+      let done = false;
+      const finish = (e: DocEntry | undefined) => {
+        if (done) return;
+        done = true;
         this.waiters.delete(waiter);
         clearTimeout(timer);
         resolve(e);
       };
-      const timer = setTimeout(() => {
-        this.waiters.delete(waiter);
-        resolve(undefined);
-      }, timeoutMs);
+      const waiter = (e: DocEntry) => {
+        void Promise.resolve()
+          .then(() => match(e))
+          .then(
+            (ok) => {
+              if (ok) finish(e);
+            },
+            () => undefined,
+          );
+      };
+      const timer = setTimeout(() => finish(undefined), timeoutMs);
       this.waiters.add(waiter);
     });
   }

@@ -5,6 +5,8 @@ import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import { createCatalog, DocumentRegistry, type CommandConfig } from "@office-bridge/core";
 import { WebSocketServer } from "ws";
+import { NodeAutoOpenMarker } from "../autoopen/node-marker.js";
+import { createWordApp } from "../autoopen/word-app.js";
 import { NodeFileAccess } from "../files.js";
 import type { Logger } from "../logger.js";
 import { bearerMatches, isAllowedHost, isAllowedOrigin } from "../security.js";
@@ -21,6 +23,8 @@ export interface DaemonOptions {
   config: CommandConfig;
   logger: Logger;
   version: string;
+  /** Add-in id from setup; written into the auto-open marker. Empty before setup. */
+  addinId: string;
 }
 
 export interface RunningDaemon {
@@ -48,7 +52,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const gateway = createAddinGateway(registry, opts.logger);
   const mcp = createMcpHandler({
     catalog: createCatalog(),
-    ctx: { registry, files: new NodeFileAccess(), config: opts.config, log: (e, d) => opts.logger.info(e, d) },
+    ctx: {
+      registry,
+      files: new NodeFileAccess(),
+      marker: new NodeAutoOpenMarker({ addinId: opts.addinId, version: opts.version }),
+      word: createWordApp(),
+      config: opts.config,
+      log: (e, d) => opts.logger.info(e, d),
+    },
     version: opts.version,
     logger: opts.logger,
   });

@@ -8,6 +8,31 @@ export interface FileAccess {
   writeBase64(absPath: string, b64: string, opts: { overwrite: boolean }): Promise<void>;
 }
 
+export type MarkFileResult = "marked" | "already_marked" | "unwritable";
+
+/** The auto-open marker (design §5.1). The daemon implements it: it knows the add-in id and version. */
+export interface AutoOpenMarker {
+  /** Writes the marker into the file. Throws INVALID_OP when the file can't be read or isn't a .docx package. */
+  markFile(absPath: string): Promise<MarkFileResult>;
+  /** The same marker on bytes in memory; undefined when they aren't a .docx package. */
+  markBase64(b64: string): string | undefined;
+  /** A minimal blank .docx, marked when the add-in id is known. */
+  blankBase64(): string;
+}
+
+export type OpenState = "closed" | "saved" | "unsaved" | "unknown";
+
+/** Word on this computer, implemented by the daemon. Paths are absolute. */
+export interface WordApp {
+  /** realpath (falls back to the input) in Unicode NFC; equal strings mean the same file. */
+  canonical(absPath: string): Promise<string>;
+  /** "unknown": Word couldn't be asked and the file looks open (lock file). */
+  openState(absPath: string): Promise<OpenState>;
+  /** Closes it only if Word reports it saved; throws otherwise. */
+  close(absPath: string): Promise<void>;
+  open(absPath: string): Promise<void>;
+}
+
 export interface CommandConfig {
   allowScripts: boolean;
   newDocTimeoutMs: number;
@@ -16,6 +41,8 @@ export interface CommandConfig {
 export interface CommandContext {
   registry: DocumentRegistry;
   files: FileAccess;
+  marker: AutoOpenMarker;
+  word: WordApp;
   config: CommandConfig;
   log(event: string, data?: Record<string, unknown>): void;
 }

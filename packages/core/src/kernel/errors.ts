@@ -24,7 +24,7 @@ export interface ErrorPayload {
 /** What an agent should do next, per error code. Used when no specific hint is given. */
 export const DEFAULT_HINTS: Record<ErrorCode, string> = {
   NO_DOCUMENT:
-    "Ask the user to open the document in Word and open the Office Bridge panel (Home tab). Do not fall back to editing files on disk.",
+    "If the user named a local .docx, call open_document with its absolute path; otherwise ask the user to open the document in Word and the Office Bridge panel (Home tab). Do not fall back to editing files on disk.",
   AMBIGUOUS_DOCUMENT: "Several documents are connected. Pass `doc` with one of the ids from list_documents.",
   DOCUMENT_GONE: "The document was closed or its panel disconnected. Call list_documents again.",
   BLOCK_NOT_FOUND: "Ids are only valid during this Word session. Re-read the document with read_document.",

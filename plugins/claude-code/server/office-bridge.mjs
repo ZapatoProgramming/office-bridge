@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
-import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { appendFileSync, chmodSync, constants, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { X509Certificate, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { createServer } from "node:https";
-import { readFile, writeFile } from "node:fs/promises";
+import { access, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { createRequire as createRequire$1 } from "module";
 import { ServerResponse } from "node:http";
-import { Http2ServerRequest, constants } from "node:http2";
+import { Http2ServerRequest, constants as constants$1 } from "node:http2";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import process$1 from "node:process";
@@ -128,7 +130,7 @@ const ERROR_CODES = [
 ];
 /** What an agent should do next, per error code. Used when no specific hint is given. */
 const DEFAULT_HINTS = {
-	NO_DOCUMENT: "Ask the user to open the document in Word and open the Office Bridge panel (Home tab). Do not fall back to editing files on disk.",
+	NO_DOCUMENT: "If the user named a local .docx, call open_document with its absolute path; otherwise ask the user to open the document in Word and the Office Bridge panel (Home tab). Do not fall back to editing files on disk.",
 	AMBIGUOUS_DOCUMENT: "Several documents are connected. Pass `doc` with one of the ids from list_documents.",
 	DOCUMENT_GONE: "The document was closed or its panel disconnected. Call list_documents again.",
 	BLOCK_NOT_FOUND: "Ids are only valid during this Word session. Re-read the document with read_document.",
@@ -476,17 +478,25 @@ var DocumentRegistry = class {
 	}
 	/** Resolves with the next document that attaches and isn't in `known`, or undefined on timeout. */
 	waitForNew(known, timeoutMs) {
+		return this.waitFor((e) => !known.has(e.id), timeoutMs);
+	}
+	/** Resolves with the first document that attaches from now on and matches, or undefined on timeout. */
+	waitFor(match, timeoutMs) {
 		return new Promise((resolve) => {
-			const waiter = (e) => {
-				if (known.has(e.id)) return;
+			let done = false;
+			const finish = (e) => {
+				if (done) return;
+				done = true;
 				this.waiters.delete(waiter);
 				clearTimeout(timer);
 				resolve(e);
 			};
-			const timer = setTimeout(() => {
-				this.waiters.delete(waiter);
-				resolve(void 0);
-			}, timeoutMs);
+			const waiter = (e) => {
+				Promise.resolve().then(() => match(e)).then((ok) => {
+					if (ok) finish(e);
+				}, () => void 0);
+			};
+			const timer = setTimeout(() => finish(void 0), timeoutMs);
 			this.waiters.add(waiter);
 		});
 	}
@@ -1081,7 +1091,7 @@ function constantCatch(value) {
 	return fn;
 }
 // node_modules/zod/v4/core/core.js
-var _a$1;
+var _a$2;
 /** A special constant with type `never` */
 const NEVER = /*@__PURE__*/ Object.freeze({ status: "aborted" });
 const _zodDesc = {
@@ -1182,7 +1192,7 @@ var $ZodEncodeError = class extends Error {
 		this.name = "ZodEncodeError";
 	}
 };
-(_a$1 = globalThis).__zod_globalConfig ?? (_a$1.__zod_globalConfig = {});
+(_a$2 = globalThis).__zod_globalConfig ?? (_a$2.__zod_globalConfig = {});
 const globalConfig = globalThis.__zod_globalConfig;
 function config(newConfig) {
 	if (newConfig) Object.assign(globalConfig, newConfig);
@@ -3750,7 +3760,7 @@ function en_default() {
 	return { localeError: error() };
 }
 // node_modules/zod/v4/core/registries.js
-var _a;
+var _a$1;
 var $ZodRegistry = class {
 	constructor() {
 		this._map = /* @__PURE__ */ new WeakMap();
@@ -3793,7 +3803,7 @@ var $ZodRegistry = class {
 function registry() {
 	return new $ZodRegistry();
 }
-(_a = globalThis).__zod_globalRegistry ?? (_a.__zod_globalRegistry = registry());
+(_a$1 = globalThis).__zod_globalRegistry ?? (_a$1.__zod_globalRegistry = registry());
 const globalRegistry = globalThis.__zod_globalRegistry;
 // node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
@@ -6740,7 +6750,7 @@ const listDocuments = defineCommand({
 		const documents = ctx.registry.list().map(summary);
 		return documents.length ? { documents } : {
 			documents,
-			hint: "No document is connected. Ask the user to open Word and the Office Bridge panel (Home tab)."
+			hint: "No document is connected. If the user named a local .docx, call open_document with its absolute path; otherwise ask the user to open it in Word."
 		};
 	}
 });
@@ -6759,7 +6769,7 @@ const documentInfo = defineCommand({
 });
 const newDocument = defineCommand({
 	name: "new_document",
-	description: "Create a document, blank or based on an existing .docx (styles, theme, header, footer and logo carry over). mode new_window (default) opens a new Word window: the user must open the Office Bridge panel there, and the result says when it connected. mode into loads the base into an already connected, empty document. With `from`, `content` is required: keep (whole body as a starting draft), outline (headings only, as a skeleton) or clear (formatting only). Agent metadata of the base is never inherited. Nothing is written to disk.",
+	description: "Create a document, blank or based on an existing .docx (styles, theme, header, footer and logo carry over). mode new_window (default) opens a new Word window whose Office Bridge panel opens and connects by itself; the result says when it connected. mode into loads the base into an already connected, empty document. With `from`, `content` is required: keep (whole body as a starting draft), outline (headings only, as a skeleton) or clear (formatting only). Agent metadata of the base is never inherited. Nothing is written to disk.",
 	input: object$1({
 		from: string().optional().describe("Absolute path of the base .docx"),
 		content: ContentMode.optional().describe("Required with from: keep | outline | clear"),
@@ -6792,7 +6802,9 @@ const newDocument = defineCommand({
 		const source = input.doc !== void 0 ? ctx.registry.resolve(input.doc) : ctx.registry.list()[0];
 		if (!source) throw new BridgeError("NO_DOCUMENT", "Word needs one connected document to open a new window.", { hint: "Ask the user to open any document in Word with the Office Bridge panel, or to create the document themselves." });
 		requireCapability(source.hello.capabilities, "hiddenDocument", source.hello.platform);
-		const base64 = input.from !== void 0 ? await ctx.files.readBase64(input.from) : void 0;
+		const base = input.from !== void 0 ? await ctx.files.readBase64(input.from) : void 0;
+		const marked = base !== void 0 ? ctx.marker.markBase64(base) : ctx.marker.blankBase64();
+		const base64 = marked ?? base;
 		const known = new Set(ctx.registry.list().map((d) => d.id));
 		const waiting = ctx.registry.waitForNew(known, ctx.config.newDocTimeoutMs);
 		await ctx.registry.enqueue(source, () => source.host.createDocument(base64 !== void 0 ? {
@@ -6802,7 +6814,7 @@ const newDocument = defineCommand({
 		const created = await waiting;
 		if (!created) return {
 			status: "waiting_for_panel",
-			hint: "A new Word window opened. Ask the user to open the Office Bridge panel in it (Home tab), then call list_documents to get its id."
+			hint: marked !== void 0 ? "A new Word window opened but its panel hasn't connected yet. Call list_documents in a moment; if it isn't there, ask the user to click Home → Office Bridge in it." : "A new Word window opened. Ask the user to open the Office Bridge panel in it (Home tab), then call list_documents to get its id."
 		};
 		if (input.from !== void 0) await ctx.registry.enqueue(created, () => created.host.clearMetadata());
 		return {
@@ -6982,6 +6994,89 @@ const setMetadata = defineCommand({
 		};
 	}
 });
+// packages/core/dist/commands/open.js
+const WORD_FILE = /\.(docx|docm)$/i;
+const WAITING_HINT = "Word opened the document but its panel hasn't connected yet. Call list_documents in a moment; if it still isn't there, ask the user to click Home → Office Bridge.";
+const UNWRITABLE_HINT = "The document opened, but Office Bridge couldn't write the auto-open marker into the file (it may be read-only or in a protected folder). Ask the user to click Home → Office Bridge in it, then call list_documents.";
+const fileName = (path) => path.split(/[\\/]/).pop() ?? path;
+async function samePath(ctx, url, target) {
+	return isAbsolutePath(url) && await ctx.word.canonical(url) === target;
+}
+async function findConnected(ctx, target) {
+	for (const entry of ctx.registry.list()) if (await samePath(ctx, entry.hello.url, target)) return entry;
+}
+const openDocument = defineCommand({
+	name: "open_document",
+	description: "Open a local .docx or .docm in Word with the Office Bridge panel connected, and return its doc id. Writes a small auto-open marker into the file (Word keeps it when saving) so the panel opens by itself. Use it when the user wants to work on a specific local Word file that isn't connected. It writes to that file: don't use it for a new_document base or for a file mentioned only for reference.",
+	input: object$1({ path: string().describe("Absolute path of a local .docx or .docm file") }),
+	async run(ctx, input) {
+		requireAbsolute$1(input.path, "path");
+		if (!WORD_FILE.test(input.path)) throw new BridgeError("INVALID_OP", `open_document opens Word documents (.docx or .docm), not ${fileName(input.path)}.`);
+		const target = await ctx.word.canonical(input.path);
+		const name = fileName(target);
+		const connected = await findConnected(ctx, target);
+		if (connected) return {
+			doc: connected.id,
+			status: "already_connected"
+		};
+		const state = await ctx.word.openState(target);
+		if (state === "unsaved") return new PartialFailure({
+			status: "needs_user",
+			reason: "unsaved_changes",
+			hint: `${name} is open in Word with unsaved changes, so it can't be reopened with the panel. Ask the user to save it, or to click Home → Office Bridge in it; then call list_documents.`
+		});
+		if (state === "unknown") return new PartialFailure({
+			status: "needs_user",
+			reason: "cannot_check",
+			hint: `${name} looks open in Word, and Office Bridge can't check it for unsaved changes (it may be open from OneDrive or SharePoint, or Word couldn't be asked). Ask the user to click Home → Office Bridge in it, or to close it and ask you again.`
+		});
+		const closed = state === "saved";
+		if (closed) {
+			await ctx.word.close(target);
+			ctx.log("open_document", {
+				path: target,
+				step: "closed"
+			});
+		}
+		let result;
+		try {
+			result = await ctx.marker.markFile(target);
+		} catch (e) {
+			if (closed) await ctx.word.open(target).catch(() => void 0);
+			throw e;
+		}
+		ctx.log("open_document", {
+			path: target,
+			step: result
+		});
+		if (result === "unwritable") {
+			await ctx.word.open(target);
+			return {
+				status: "waiting_for_panel",
+				marked: false,
+				hint: UNWRITABLE_HINT
+			};
+		}
+		const marked = result === "marked";
+		const waiting = ctx.registry.waitFor((e) => samePath(ctx, e.hello.url, target), ctx.config.newDocTimeoutMs);
+		await ctx.word.open(target);
+		ctx.log("open_document", {
+			path: target,
+			step: "opened"
+		});
+		const entry = await waiting;
+		if (!entry) return {
+			status: "waiting_for_panel",
+			marked,
+			hint: WAITING_HINT
+		};
+		return {
+			doc: entry.id,
+			status: "connected",
+			marked
+		};
+	}
+});
 // packages/core/dist/commands/read.js
 const readDocument = defineCommand({
 	name: "read_document",
@@ -7045,6 +7140,7 @@ const runOfficeJs = defineCommand({
 function createCatalog() {
 	return [
 		listDocuments,
+		openDocument,
 		newDocument,
 		documentInfo,
 		readDocument,
@@ -7062,7 +7158,7 @@ function createCatalog() {
 /** Sent to every MCP client in `instructions`, so any agent gets the basics even without the skill. */
 const SERVER_INSTRUCTIONS = `Office Bridge edits the Word documents the user has open, live, through Office.js.
 - Never create temporary files, scripts or unzip .docx files to work on an open document: use these tools.
-- Start with list_documents. If none is connected, ask the user to open Word and the Office Bridge panel (Home tab).
+- Start with list_documents. If none is connected and the user named or pointed to a local .docx, call open_document with its absolute path; otherwise ask the user to open the document in Word.
   If several are connected, pass doc explicitly.
 - Read before editing: read_document with detail outline for large documents, then ranges with from/to.
   Ids (p12, t3) are only valid during the current Word session.
@@ -10699,6 +10795,1314 @@ require_subprotocol();
 var import_websocket = /* @__PURE__ */ __toESM(require_websocket$1(), 1);
 var import_websocket_server = /* @__PURE__ */ __toESM(require_websocket_server(), 1);
 var wrapper_default = import_websocket.default;
+// node_modules/fflate/esm/index.mjs
+var require$1 = createRequire$1("/");
+var _a;
+try {
+	_a = require$1("worker_threads"), _a.Worker, _a.isMarkedAsUntransferable;
+} catch (e) {}
+var u8 = Uint8Array;
+var u16 = Uint16Array;
+var i32 = Int32Array;
+var fleb = new u8([
+	0,
+	0,
+	0,
+	0,
+	0,
+	0,
+	0,
+	0,
+	1,
+	1,
+	1,
+	1,
+	2,
+	2,
+	2,
+	2,
+	3,
+	3,
+	3,
+	3,
+	4,
+	4,
+	4,
+	4,
+	5,
+	5,
+	5,
+	5,
+	0,
+	0,
+	0,
+	0
+]);
+var fdeb = new u8([
+	0,
+	0,
+	0,
+	0,
+	1,
+	1,
+	2,
+	2,
+	3,
+	3,
+	4,
+	4,
+	5,
+	5,
+	6,
+	6,
+	7,
+	7,
+	8,
+	8,
+	9,
+	9,
+	10,
+	10,
+	11,
+	11,
+	12,
+	12,
+	13,
+	13,
+	0,
+	0
+]);
+var clim = new u8([
+	16,
+	17,
+	18,
+	0,
+	8,
+	7,
+	9,
+	6,
+	10,
+	5,
+	11,
+	4,
+	12,
+	3,
+	13,
+	2,
+	14,
+	1,
+	15
+]);
+var freb = function(eb, start) {
+	var b = new u16(31);
+	for (var i = 0; i < 31; ++i) b[i] = start += 1 << eb[i - 1];
+	var r = new i32(b[30]);
+	for (var i = 1; i < 30; ++i) for (var j = b[i]; j < b[i + 1]; ++j) r[j] = j - b[i] << 5 | i;
+	return {
+		b,
+		r
+	};
+};
+var _a = freb(fleb, 2);
+var fl = _a.b;
+var revfl = _a.r;
+fl[28] = 258, revfl[258] = 28;
+var _b = freb(fdeb, 0);
+var fd = _b.b;
+var revfd = _b.r;
+var rev = new u16(32768);
+for (var i = 0; i < 32768; ++i) {
+	var x = (i & 43690) >> 1 | (i & 21845) << 1;
+	x = (x & 52428) >> 2 | (x & 13107) << 2;
+	x = (x & 61680) >> 4 | (x & 3855) << 4;
+	rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
+}
+var hMap = (function(cd, mb, r) {
+	var s = cd.length;
+	var i = 0;
+	var l = new u16(mb);
+	for (; i < s; ++i) if (cd[i]) ++l[cd[i] - 1];
+	var le = new u16(mb);
+	for (i = 1; i < mb; ++i) le[i] = le[i - 1] + l[i - 1] << 1;
+	var co;
+	if (r) {
+		co = new u16(1 << mb);
+		var rvb = 15 - mb;
+		for (i = 0; i < s; ++i) if (cd[i]) {
+			var sv = i << 4 | cd[i];
+			var r_1 = mb - cd[i];
+			var v = le[cd[i] - 1]++ << r_1;
+			for (var m = v | (1 << r_1) - 1; v <= m; ++v) co[rev[v] >> rvb] = sv;
+		}
+	} else {
+		co = new u16(s);
+		for (i = 0; i < s; ++i) if (cd[i]) co[i] = rev[le[cd[i] - 1]++] >> 15 - cd[i];
+	}
+	return co;
+});
+var flt = new u8(288);
+for (var i = 0; i < 144; ++i) flt[i] = 8;
+for (var i = 144; i < 256; ++i) flt[i] = 9;
+for (var i = 256; i < 280; ++i) flt[i] = 7;
+for (var i = 280; i < 288; ++i) flt[i] = 8;
+var fdt = new u8(32);
+for (var i = 0; i < 32; ++i) fdt[i] = 5;
+var flm = /*#__PURE__*/ hMap(flt, 9, 0);
+var flrm = /*#__PURE__*/ hMap(flt, 9, 1);
+var fdm = /*#__PURE__*/ hMap(fdt, 5, 0);
+var fdrm = /*#__PURE__*/ hMap(fdt, 5, 1);
+var max = function(a) {
+	var m = a[0];
+	for (var i = 1; i < a.length; ++i) if (a[i] > m) m = a[i];
+	return m;
+};
+var bits = function(d, p, m) {
+	var o = p / 8 | 0;
+	return (d[o] | d[o + 1] << 8) >> (p & 7) & m;
+};
+var bits16 = function(d, p) {
+	var o = p / 8 | 0;
+	return (d[o] | d[o + 1] << 8 | d[o + 2] << 16) >> (p & 7);
+};
+var shft = function(p) {
+	return (p + 7) / 8 | 0;
+};
+var slc = function(v, s, e) {
+	if (s == null || s < 0) s = 0;
+	if (e == null || e > v.length) e = v.length;
+	return new u8(v.subarray(s, e));
+};
+var ec = [
+	"unexpected EOF",
+	"invalid block type",
+	"invalid length/literal",
+	"invalid distance",
+	"stream finished",
+	"no stream handler",
+	,
+	"no callback",
+	"invalid UTF-8 data",
+	"extra field too long",
+	"date not in range 1980-2099",
+	"filename too long",
+	"stream finishing",
+	"invalid zip data"
+];
+var err = function(ind, msg, nt) {
+	var e = new Error(msg || ec[ind]);
+	e.code = ind;
+	if (Error.captureStackTrace) Error.captureStackTrace(e, err);
+	if (!nt) throw e;
+	return e;
+};
+var inflt = function(dat, st, buf, dict) {
+	var sl = dat.length, dl = dict ? dict.length : 0;
+	if (!sl || st.f && !st.l) return buf || new u8(0);
+	var noBuf = !buf;
+	var resize = noBuf || st.i != 2;
+	var noSt = st.i;
+	if (noBuf) buf = new u8(sl * 3);
+	var cbuf = function(l) {
+		var bl = buf.length;
+		if (l > bl) {
+			var nbuf = new u8(Math.max(bl * 2, l));
+			nbuf.set(buf);
+			buf = nbuf;
+		}
+	};
+	var final = st.f || 0, pos = st.p || 0, bt = st.b || 0, lm = st.l, dm = st.d, lbt = st.m, dbt = st.n;
+	var tbts = sl * 8;
+	do {
+		if (!lm) {
+			final = bits(dat, pos, 1);
+			var type = bits(dat, pos + 1, 3);
+			pos += 3;
+			if (!type) {
+				var s = shft(pos) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
+				if (t > sl) {
+					if (noSt) err(0);
+					break;
+				}
+				if (resize) cbuf(bt + l);
+				buf.set(dat.subarray(s, t), bt);
+				st.b = bt += l, st.p = pos = t * 8, st.f = final;
+				continue;
+			} else if (type == 1) lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
+			else if (type == 2) {
+				var hLit = bits(dat, pos, 31) + 257, hcLen = bits(dat, pos + 10, 15) + 4;
+				var tl = hLit + bits(dat, pos + 5, 31) + 1;
+				pos += 14;
+				var ldt = new u8(tl);
+				var clt = new u8(19);
+				for (var i = 0; i < hcLen; ++i) clt[clim[i]] = bits(dat, pos + i * 3, 7);
+				pos += hcLen * 3;
+				var clb = max(clt), clbmsk = (1 << clb) - 1;
+				var clm = hMap(clt, clb, 1);
+				for (var i = 0; i < tl;) {
+					var r = clm[bits(dat, pos, clbmsk)];
+					pos += r & 15;
+					var s = r >> 4;
+					if (s < 16) ldt[i++] = s;
+					else {
+						var c = 0, n = 0;
+						if (s == 16) n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i - 1];
+						else if (s == 17) n = 3 + bits(dat, pos, 7), pos += 3;
+						else if (s == 18) n = 11 + bits(dat, pos, 127), pos += 7;
+						while (n--) ldt[i++] = c;
+					}
+				}
+				var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
+				lbt = max(lt);
+				dbt = max(dt);
+				lm = hMap(lt, lbt, 1);
+				dm = hMap(dt, dbt, 1);
+			} else err(1);
+			if (pos > tbts) {
+				if (noSt) err(0);
+				break;
+			}
+		}
+		if (resize) cbuf(bt + 131072);
+		var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
+		var lpos = pos;
+		for (;; lpos = pos) {
+			var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
+			pos += c & 15;
+			if (pos > tbts) {
+				if (noSt) err(0);
+				break;
+			}
+			if (!c) err(2);
+			if (sym < 256) buf[bt++] = sym;
+			else if (sym == 256) {
+				lpos = pos, lm = null;
+				break;
+			} else {
+				var add = sym - 254;
+				if (sym > 264) {
+					var i = sym - 257, b = fleb[i];
+					add = bits(dat, pos, (1 << b) - 1) + fl[i];
+					pos += b;
+				}
+				var d = dm[bits16(dat, pos) & dms], dsym = d >> 4;
+				if (!d) err(3);
+				pos += d & 15;
+				var dt = fd[dsym];
+				if (dsym > 3) {
+					var b = fdeb[dsym];
+					dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
+				}
+				if (pos > tbts) {
+					if (noSt) err(0);
+					break;
+				}
+				if (resize) cbuf(bt + 131072);
+				var end = bt + add;
+				if (bt < dt) {
+					var shift = dl - dt, dend = Math.min(dt, end);
+					if (shift + bt < 0) err(3);
+					for (; bt < dend; ++bt) buf[bt] = dict[shift + bt];
+				}
+				for (; bt < end; ++bt) buf[bt] = buf[bt - dt];
+			}
+		}
+		st.l = lm, st.p = lpos, st.b = bt, st.f = final;
+		if (lm) final = 1, st.m = lbt, st.d = dm, st.n = dbt;
+	} while (!final);
+	return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
+};
+var wbits = function(d, p, v) {
+	v <<= p & 7;
+	var o = p / 8 | 0;
+	d[o] |= v;
+	d[o + 1] |= v >> 8;
+};
+var wbits16 = function(d, p, v) {
+	v <<= p & 7;
+	var o = p / 8 | 0;
+	d[o] |= v;
+	d[o + 1] |= v >> 8;
+	d[o + 2] |= v >> 16;
+};
+var hTree = function(d, mb) {
+	var t = [];
+	for (var i = 0; i < d.length; ++i) if (d[i]) t.push({
+		s: i,
+		f: d[i]
+	});
+	var s = t.length;
+	var t2 = t.slice();
+	if (!s) return {
+		t: et,
+		l: 0
+	};
+	if (s == 1) {
+		var v = new u8(t[0].s + 1);
+		v[t[0].s] = 1;
+		return {
+			t: v,
+			l: 1
+		};
+	}
+	t.sort(function(a, b) {
+		return a.f - b.f;
+	});
+	t.push({
+		s: -1,
+		f: 25001
+	});
+	var l = t[0], r = t[1], i0 = 0, i1 = 1, i2 = 2;
+	t[0] = {
+		s: -1,
+		f: l.f + r.f,
+		l,
+		r
+	};
+	while (i1 != s - 1) {
+		l = t[t[i0].f < t[i2].f ? i0++ : i2++];
+		r = t[i0 != i1 && t[i0].f < t[i2].f ? i0++ : i2++];
+		t[i1++] = {
+			s: -1,
+			f: l.f + r.f,
+			l,
+			r
+		};
+	}
+	var maxSym = t2[0].s;
+	for (var i = 1; i < s; ++i) if (t2[i].s > maxSym) maxSym = t2[i].s;
+	var tr = new u16(maxSym + 1);
+	var mbt = ln(t[i1 - 1], tr, 0);
+	if (mbt > mb) {
+		var i = 0, dt = 0;
+		var lft = mbt - mb, cst = 1 << lft;
+		t2.sort(function(a, b) {
+			return tr[b.s] - tr[a.s] || a.f - b.f;
+		});
+		for (; i < s; ++i) {
+			var i2_1 = t2[i].s;
+			if (tr[i2_1] > mb) {
+				dt += cst - (1 << mbt - tr[i2_1]);
+				tr[i2_1] = mb;
+			} else break;
+		}
+		dt >>= lft;
+		while (dt > 0) {
+			var i2_2 = t2[i].s;
+			if (tr[i2_2] < mb) dt -= 1 << mb - tr[i2_2]++ - 1;
+			else ++i;
+		}
+		for (; i >= 0 && dt; --i) {
+			var i2_3 = t2[i].s;
+			if (tr[i2_3] == mb) {
+				--tr[i2_3];
+				++dt;
+			}
+		}
+		mbt = mb;
+	}
+	return {
+		t: new u8(tr),
+		l: mbt
+	};
+};
+var ln = function(n, l, d) {
+	return n.s == -1 ? Math.max(ln(n.l, l, d + 1), ln(n.r, l, d + 1)) : l[n.s] = d;
+};
+var lc = function(c) {
+	var s = c.length;
+	while (s && !c[--s]);
+	var cl = new u16(++s);
+	var cli = 0, cln = c[0], cls = 1;
+	var w = function(v) {
+		cl[cli++] = v;
+	};
+	for (var i = 1; i <= s; ++i) if (c[i] == cln && i != s) ++cls;
+	else {
+		if (!cln && cls > 2) {
+			for (; cls > 138; cls -= 138) w(32754);
+			if (cls > 2) {
+				w(cls > 10 ? cls - 11 << 5 | 28690 : cls - 3 << 5 | 12305);
+				cls = 0;
+			}
+		} else if (cls > 3) {
+			w(cln), --cls;
+			for (; cls > 6; cls -= 6) w(8304);
+			if (cls > 2) w(cls - 3 << 5 | 8208), cls = 0;
+		}
+		while (cls--) w(cln);
+		cls = 1;
+		cln = c[i];
+	}
+	return {
+		c: cl.subarray(0, cli),
+		n: s
+	};
+};
+var clen = function(cf, cl) {
+	var l = 0;
+	for (var i = 0; i < cl.length; ++i) l += cf[i] * cl[i];
+	return l;
+};
+var wfblk = function(out, pos, dat) {
+	var s = dat.length;
+	var o = shft(pos + 2);
+	out[o] = s & 255;
+	out[o + 1] = s >> 8;
+	out[o + 2] = out[o] ^ 255;
+	out[o + 3] = out[o + 1] ^ 255;
+	for (var i = 0; i < s; ++i) out[o + i + 4] = dat[i];
+	return (o + 4 + s) * 8;
+};
+var wblk = function(dat, out, final, syms, lf, df, eb, li, bs, bl, p) {
+	wbits(out, p++, final);
+	++lf[256];
+	var _a = hTree(lf, 15), dlt = _a.t, mlb = _a.l;
+	var _b = hTree(df, 15), ddt = _b.t, mdb = _b.l;
+	var _c = lc(dlt), lclt = _c.c, nlc = _c.n;
+	var _d = lc(ddt), lcdt = _d.c, ndc = _d.n;
+	var lcfreq = new u16(19);
+	for (var i = 0; i < lclt.length; ++i) ++lcfreq[lclt[i] & 31];
+	for (var i = 0; i < lcdt.length; ++i) ++lcfreq[lcdt[i] & 31];
+	var _e = hTree(lcfreq, 7), lct = _e.t, mlcb = _e.l;
+	var nlcc = 19;
+	for (; nlcc > 4 && !lct[clim[nlcc - 1]]; --nlcc);
+	var flen = bl + 5 << 3;
+	var ftlen = clen(lf, flt) + clen(df, fdt) + eb;
+	var dtlen = clen(lf, dlt) + clen(df, ddt) + eb + 14 + 3 * nlcc + clen(lcfreq, lct) + 2 * lcfreq[16] + 3 * lcfreq[17] + 7 * lcfreq[18];
+	if (bs >= 0 && flen <= ftlen && flen <= dtlen) return wfblk(out, p, dat.subarray(bs, bs + bl));
+	var lm, ll, dm, dl;
+	wbits(out, p, 1 + (dtlen < ftlen)), p += 2;
+	if (dtlen < ftlen) {
+		lm = hMap(dlt, mlb, 0), ll = dlt, dm = hMap(ddt, mdb, 0), dl = ddt;
+		var llm = hMap(lct, mlcb, 0);
+		wbits(out, p, nlc - 257);
+		wbits(out, p + 5, ndc - 1);
+		wbits(out, p + 10, nlcc - 4);
+		p += 14;
+		for (var i = 0; i < nlcc; ++i) wbits(out, p + 3 * i, lct[clim[i]]);
+		p += 3 * nlcc;
+		var lcts = [lclt, lcdt];
+		for (var it = 0; it < 2; ++it) {
+			var clct = lcts[it];
+			for (var i = 0; i < clct.length; ++i) {
+				var len = clct[i] & 31;
+				wbits(out, p, llm[len]), p += lct[len];
+				if (len > 15) wbits(out, p, clct[i] >> 5 & 127), p += clct[i] >> 12;
+			}
+		}
+	} else lm = flm, ll = flt, dm = fdm, dl = fdt;
+	for (var i = 0; i < li; ++i) {
+		var sym = syms[i];
+		if (sym > 255) {
+			var len = sym >> 18 & 31;
+			wbits16(out, p, lm[len + 257]), p += ll[len + 257];
+			if (len > 7) wbits(out, p, sym >> 23 & 31), p += fleb[len];
+			var dst = sym & 31;
+			wbits16(out, p, dm[dst]), p += dl[dst];
+			if (dst > 3) wbits16(out, p, sym >> 5 & 8191), p += fdeb[dst];
+		} else wbits16(out, p, lm[sym]), p += ll[sym];
+	}
+	wbits16(out, p, lm[256]);
+	return p + ll[256];
+};
+var deo = /*#__PURE__*/ new i32([
+	65540,
+	131080,
+	131088,
+	131104,
+	262176,
+	1048704,
+	1048832,
+	2114560,
+	2117632
+]);
+var et = /*#__PURE__*/ new u8(0);
+var dflt = function(dat, lvl, plvl, pre, post, st) {
+	var s = st.z || dat.length;
+	var o = new u8(pre + s + 5 * (1 + Math.ceil(s / 7e3)) + post);
+	var w = o.subarray(pre, o.length - post);
+	var lst = st.l;
+	var pos = (st.r || 0) & 7;
+	if (lvl) {
+		if (pos) w[0] = st.r >> 3;
+		var opt = deo[lvl - 1];
+		var n = opt >> 13, c = opt & 8191;
+		var msk_1 = (1 << plvl) - 1;
+		var prev = st.p || new u16(32768), head = st.h || new u16(msk_1 + 1);
+		var bs1_1 = Math.ceil(plvl / 3), bs2_1 = 2 * bs1_1;
+		var hsh = function(i) {
+			return (dat[i] ^ dat[i + 1] << bs1_1 ^ dat[i + 2] << bs2_1) & msk_1;
+		};
+		var syms = new i32(25e3);
+		var lf = new u16(288), df = new u16(32);
+		var lc_1 = 0, eb = 0, i = st.i || 0, li = 0, wi = st.w || 0, bs = 0;
+		for (; i + 2 < s; ++i) {
+			var hv = hsh(i);
+			var imod = i & 32767, pimod = head[hv];
+			prev[imod] = pimod;
+			head[hv] = imod;
+			if (wi <= i) {
+				var rem = s - i;
+				if ((lc_1 > 7e3 || li > 24576) && (rem > 423 || !lst)) {
+					pos = wblk(dat, w, 0, syms, lf, df, eb, li, bs, i - bs, pos);
+					li = lc_1 = eb = 0, bs = i;
+					for (var j = 0; j < 286; ++j) lf[j] = 0;
+					for (var j = 0; j < 30; ++j) df[j] = 0;
+				}
+				var l = 2, d = 0, ch_1 = c, dif = imod - pimod & 32767;
+				if (rem > 2 && hv == hsh(i - dif)) {
+					var maxn = Math.min(n, rem) - 1;
+					var maxd = Math.min(32767, i);
+					var ml = Math.min(258, rem);
+					while (dif <= maxd && --ch_1 && imod != pimod) {
+						if (dat[i + l] == dat[i + l - dif]) {
+							var nl = 0;
+							for (; nl < ml && dat[i + nl] == dat[i + nl - dif]; ++nl);
+							if (nl > l) {
+								l = nl, d = dif;
+								if (nl > maxn) break;
+								var mmd = Math.min(dif, nl - 2);
+								var md = 0;
+								for (var j = 0; j < mmd; ++j) {
+									var ti = i - dif + j & 32767;
+									var cd = ti - prev[ti] & 32767;
+									if (cd > md) md = cd, pimod = ti;
+								}
+							}
+						}
+						imod = pimod, pimod = prev[imod];
+						dif += imod - pimod & 32767;
+					}
+				}
+				if (d) {
+					syms[li++] = 268435456 | revfl[l] << 18 | revfd[d];
+					var lin = revfl[l] & 31, din = revfd[d] & 31;
+					eb += fleb[lin] + fdeb[din];
+					++lf[257 + lin];
+					++df[din];
+					wi = i + l;
+					++lc_1;
+				} else {
+					syms[li++] = dat[i];
+					++lf[dat[i]];
+				}
+			}
+		}
+		for (i = Math.max(i, wi); i < s; ++i) {
+			syms[li++] = dat[i];
+			++lf[dat[i]];
+		}
+		pos = wblk(dat, w, lst, syms, lf, df, eb, li, bs, i - bs, pos);
+		if (!lst) {
+			st.r = pos & 7 | w[pos / 8 | 0] << 3;
+			pos -= 7;
+			st.h = head, st.p = prev, st.i = i, st.w = wi;
+		}
+	} else {
+		for (var i = st.w || 0; i < s + lst; i += 65535) {
+			var e = i + 65535;
+			if (e >= s) {
+				w[pos / 8 | 0] = lst;
+				e = s;
+			}
+			pos = wfblk(w, pos + 1, dat.subarray(i, e));
+		}
+		st.i = s;
+	}
+	return slc(o, 0, pre + shft(pos) + post);
+};
+var crct = /*#__PURE__*/ (function() {
+	var t = /* @__PURE__ */ new Int32Array(256);
+	for (var i = 0; i < 256; ++i) {
+		var c = i, k = 9;
+		while (--k) c = (c & 1 && -306674912) ^ c >>> 1;
+		t[i] = c;
+	}
+	return t;
+})();
+var crc = function() {
+	var c = -1;
+	return {
+		p: function(d) {
+			var cr = c;
+			for (var i = 0; i < d.length; ++i) cr = crct[cr & 255 ^ d[i]] ^ cr >>> 8;
+			c = cr;
+		},
+		d: function() {
+			return ~c;
+		}
+	};
+};
+var dopt = function(dat, opt, pre, post, st) {
+	if (!st) {
+		st = { l: 1 };
+		if (opt.dictionary) {
+			var dict = opt.dictionary.subarray(-32768);
+			var newDat = new u8(dict.length + dat.length);
+			newDat.set(dict);
+			newDat.set(dat, dict.length);
+			dat = newDat;
+			st.w = dict.length;
+		}
+	}
+	return dflt(dat, opt.level == null ? 6 : opt.level, opt.mem == null ? st.l ? Math.ceil(Math.max(8, Math.min(13, Math.log(dat.length))) * 1.5) : 20 : 12 + opt.mem, pre, post, st);
+};
+var mrg = function(a, b) {
+	var o = {};
+	for (var k in a) o[k] = a[k];
+	for (var k in b) o[k] = b[k];
+	return o;
+};
+var b2 = function(d, b) {
+	return d[b] | d[b + 1] << 8;
+};
+var b4 = function(d, b) {
+	return (d[b] | d[b + 1] << 8 | d[b + 2] << 16 | d[b + 3] << 24) >>> 0;
+};
+var b8 = function(d, b) {
+	return b4(d, b) + b4(d, b + 4) * 4294967296;
+};
+var wbytes = function(d, b, v) {
+	for (; v; ++b) d[b] = v, v >>>= 8;
+};
+/**
+* Compresses data with DEFLATE without any wrapper
+* @param data The data to compress
+* @param opts The compression options
+* @returns The deflated version of the data
+*/
+function deflateSync(data, opts) {
+	return dopt(data, opts || {}, 0, 0);
+}
+function inflateSync(data, opts) {
+	return inflt(data, { i: 2 }, opts && opts.out, opts && opts.dictionary);
+}
+var fltn = function(d, p, t, o) {
+	for (var k in d) {
+		var val = d[k], n = p + k, op = o;
+		if (Array.isArray(val)) op = mrg(o, val[1]), val = val[0];
+		if (ArrayBuffer.isView(val)) t[n] = [val, op];
+		else {
+			t[n += "/"] = [new u8(0), op];
+			fltn(val, n, t, o);
+		}
+	}
+};
+var te = typeof TextEncoder != "undefined" && /*#__PURE__*/ new TextEncoder();
+var td = typeof TextDecoder != "undefined" && /*#__PURE__*/ new TextDecoder();
+try {
+	td.decode(et, { stream: true });
+} catch (e) {}
+var dutf8 = function(d) {
+	for (var r = "", i = 0;;) {
+		var c = d[i++];
+		var eb = (c > 127) + (c > 223) + (c > 239);
+		if (i + eb > d.length) return {
+			s: r,
+			r: slc(d, i - 1)
+		};
+		if (!eb) r += String.fromCharCode(c);
+		else if (eb == 3) c = ((c & 15) << 18 | (d[i++] & 63) << 12 | (d[i++] & 63) << 6 | d[i++] & 63) - 65536, r += String.fromCharCode(55296 | c >> 10, 56320 | c & 1023);
+		else if (eb & 1) r += String.fromCharCode((c & 31) << 6 | d[i++] & 63);
+		else r += String.fromCharCode((c & 15) << 12 | (d[i++] & 63) << 6 | d[i++] & 63);
+	}
+};
+/**
+* Converts a string into a Uint8Array for use with compression/decompression methods
+* @param str The string to encode
+* @param latin1 Whether or not to interpret the data as Latin-1. This should
+*               not need to be true unless decoding a binary string.
+* @returns The string encoded in UTF-8/Latin-1 binary
+*/
+function strToU8(str, latin1) {
+	if (latin1) {
+		var ar_1 = new u8(str.length);
+		for (var i = 0; i < str.length; ++i) ar_1[i] = str.charCodeAt(i);
+		return ar_1;
+	}
+	if (te) return te.encode(str);
+	var l = str.length;
+	var ar = new u8(str.length + (str.length >> 1));
+	var ai = 0;
+	var w = function(v) {
+		ar[ai++] = v;
+	};
+	for (var i = 0; i < l; ++i) {
+		if (ai + 5 > ar.length) {
+			var n = new u8(ai + 8 + (l - i << 1));
+			n.set(ar);
+			ar = n;
+		}
+		var c = str.charCodeAt(i);
+		if (c < 128 || latin1) w(c);
+		else if (c < 2048) w(192 | c >> 6), w(128 | c & 63);
+		else if (c > 55295 && c < 57344) c = 65536 + (c & 0xffc00) | str.charCodeAt(++i) & 1023, w(240 | c >> 18), w(128 | c >> 12 & 63), w(128 | c >> 6 & 63), w(128 | c & 63);
+		else w(224 | c >> 12), w(128 | c >> 6 & 63), w(128 | c & 63);
+	}
+	return slc(ar, 0, ai);
+}
+/**
+* Converts a Uint8Array to a string
+* @param dat The data to decode to string
+* @param latin1 Whether or not to interpret the data as Latin-1. This should
+*               not need to be true unless encoding to binary string.
+* @returns The original UTF-8/Latin-1 string
+*/
+function strFromU8(dat, latin1) {
+	if (latin1) {
+		var r = "";
+		for (var i = 0; i < dat.length; i += 16384) r += String.fromCharCode.apply(null, dat.subarray(i, i + 16384));
+		return r;
+	} else if (td) return td.decode(dat);
+	else {
+		var _a = dutf8(dat), s = _a.s, r = _a.r;
+		if (r.length) err(8);
+		return s;
+	}
+}
+var slzh = function(d, b) {
+	return b + 30 + b2(d, b + 26) + b2(d, b + 28);
+};
+var zh = function(d, b, z) {
+	var fnl = b2(d, b + 28), efl = b2(d, b + 30), fn = strFromU8(d.subarray(b + 46, b + 46 + fnl), !(b2(d, b + 8) & 2048)), es = b + 46 + fnl;
+	var _a = z64hs(d, es, efl, z, b4(d, b + 20), b4(d, b + 24), b4(d, b + 42)), sc = _a[0], su = _a[1], off = _a[2];
+	return [
+		b2(d, b + 10),
+		sc,
+		su,
+		fn,
+		es + efl + b2(d, b + 32),
+		off
+	];
+};
+var z64hs = function(d, b, l, z, sc, su, off) {
+	var nsc = sc == 0xffffffff, nsu = su == 0xffffffff, noff = off == 0xffffffff, e = b + l;
+	var nf = nsc + nsu + noff;
+	if (z && nf) {
+		for (; b + 4 < e; b += 4 + b2(d, b + 2)) if (b2(d, b) == 1) return [
+			nsc ? b8(d, b + 4 + 8 * nsu) : sc,
+			nsu ? b8(d, b + 4) : su,
+			noff ? b8(d, b + 4 + 8 * (nsu + nsc)) : off,
+			1
+		];
+		if (z < 2) err(13);
+	}
+	return [
+		sc,
+		su,
+		off,
+		0
+	];
+};
+var exfl = function(ex) {
+	var le = 0;
+	if (ex) for (var k in ex) {
+		var l = ex[k].length;
+		if (l > 65535) err(9);
+		le += l + 4;
+	}
+	return le;
+};
+var wzh = function(d, b, f, fn, u, c, ce, co) {
+	var fl = fn.length, ex = f.extra, col = co && co.length;
+	var exl = exfl(ex);
+	wbytes(d, b, ce != null ? 33639248 : 67324752), b += 4;
+	if (ce != null) d[b++] = 20, d[b++] = f.os;
+	d[b] = 20, b += 2;
+	d[b++] = f.flag << 1 | (c < 0 && 8), d[b++] = u && 8;
+	d[b++] = f.compression & 255, d[b++] = f.compression >> 8;
+	var dt = new Date(f.mtime == null ? Date.now() : f.mtime), y = dt.getFullYear() - 1980;
+	if (y < 0 || y > 119) err(10);
+	wbytes(d, b, y << 25 | dt.getMonth() + 1 << 21 | dt.getDate() << 16 | dt.getHours() << 11 | dt.getMinutes() << 5 | dt.getSeconds() >> 1), b += 4;
+	if (c != -1) {
+		wbytes(d, b, f.crc);
+		wbytes(d, b + 4, c < 0 ? -c - 2 : c);
+		wbytes(d, b + 8, f.size);
+	}
+	wbytes(d, b + 12, fl);
+	wbytes(d, b + 14, exl), b += 16;
+	if (ce != null) {
+		wbytes(d, b, col);
+		wbytes(d, b + 6, f.attrs);
+		wbytes(d, b + 10, ce), b += 14;
+	}
+	d.set(fn, b);
+	b += fl;
+	if (exl) for (var k in ex) {
+		var exf = ex[k], l = exf.length;
+		wbytes(d, b, +k);
+		wbytes(d, b + 2, l);
+		d.set(exf, b + 4), b += 4 + l;
+	}
+	if (col) d.set(co, b), b += col;
+	return b;
+};
+var wzf = function(o, b, c, d, e) {
+	wbytes(o, b, 0x6054b50);
+	wbytes(o, b + 8, c);
+	wbytes(o, b + 10, c);
+	wbytes(o, b + 12, d);
+	wbytes(o, b + 16, e);
+};
+/**
+* Synchronously creates a ZIP file. Prefer using `zip` for better performance
+* with more than one file.
+* @param data The directory structure for the ZIP archive
+* @param opts The main options, merged with per-file options
+* @returns The generated ZIP archive
+*/
+function zipSync(data, opts) {
+	if (!opts) opts = {};
+	var r = {};
+	var files = [];
+	fltn(data, "", r, opts);
+	var o = 0;
+	var tot = 0;
+	for (var fn in r) {
+		var _a = r[fn], file = _a[0], p = _a[1];
+		var compression = p.level == 0 ? 0 : 8;
+		var f = strToU8(fn), s = f.length;
+		var com = p.comment, m = com && strToU8(com), ms = m && m.length;
+		var exl = exfl(p.extra);
+		if (s > 65535) err(11);
+		var d = compression ? deflateSync(file, p) : file, l = d.length;
+		var c = crc();
+		c.p(file);
+		files.push(mrg(p, {
+			size: file.length,
+			crc: c.d(),
+			c: d,
+			f,
+			m,
+			u: s != fn.length || m && com.length != ms,
+			o,
+			compression
+		}));
+		o += 30 + s + exl + l;
+		tot += 76 + 2 * (s + exl) + (ms || 0) + l;
+	}
+	var out = new u8(tot + 22), oe = o, cdl = tot - o;
+	for (var i = 0; i < files.length; ++i) {
+		var f = files[i];
+		wzh(out, f.o, f, f.f, f.u, f.c.length);
+		var badd = 30 + f.f.length + exfl(f.extra);
+		out.set(f.c, f.o + badd);
+		wzh(out, o, f, f.f, f.u, f.c.length, f.o, f.m), o += 16 + badd + (f.m ? f.m.length : 0);
+	}
+	wzf(out, o, files.length, cdl, oe);
+	return out;
+}
+/**
+* Synchronously decompresses a ZIP archive. Prefer using `unzip` for better
+* performance with more than one file.
+* @param data The raw compressed ZIP file
+* @param opts The ZIP extraction options
+* @returns The decompressed files
+*/
+function unzipSync(data, opts) {
+	var files = {};
+	var e = data.length - 22;
+	for (; b4(data, e) != 0x6054b50; --e) if (!e || data.length - e > 65558) err(13);
+	var c = b2(data, e + 8);
+	if (!c) return {};
+	var o = b4(data, e + 16);
+	var z = b4(data, e - 20) == 0x7064b50;
+	if (z) {
+		var ze = b4(data, e - 12);
+		z = b4(data, ze) == 0x6064b50;
+		if (z) {
+			c = b4(data, ze + 32);
+			o = b4(data, ze + 48);
+		}
+	}
+	var fltr = opts && opts.filter;
+	for (var i = 0; i < c; ++i) {
+		var _a = zh(data, o, z), c_2 = _a[0], sc = _a[1], su = _a[2], fn = _a[3], no = _a[4], b = slzh(data, _a[5]);
+		o = no;
+		if (!fltr || fltr({
+			name: fn,
+			size: sc,
+			originalSize: su,
+			compression: c_2
+		})) {
+			if (!c_2) files[fn] = slc(data, b, b + sc);
+			else if (c_2 == 8) files[fn] = inflateSync(data.subarray(b, b + sc), { out: new u8(su) });
+			else err(14, "unknown compression type " + c_2);
+		}
+	}
+	return files;
+}
+// packages/bridge/dist/cli/manifest.js
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Office wants four-part versions: "0.1.0" → "0.1.0.0". */
+function officeVersion(version) {
+	const parts = version.split(".").map((n) => String(Number.parseInt(n, 10) || 0));
+	while (parts.length < 4) parts.push("0");
+	return parts.slice(0, 4).join(".");
+}
+function renderManifest(template, v) {
+	if (!GUID_RE.test(v.addinId)) throw new Error(`Add-in id must be a GUID (got "${v.addinId}").`);
+	const values = {
+		ADDIN_ID: v.addinId,
+		VERSION: officeVersion(v.version),
+		BASE: `https://localhost:${v.port}`
+	};
+	return template.replace(/\{\{(\w+)\}\}/g, (m, key) => values[key] ?? m);
+}
+// packages/bridge/dist/autoopen/marker.js
+const XML_DECL = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+const NS_PKG_RELS = "http://schemas.openxmlformats.org/package/2006/relationships";
+const NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const NS_WE = "http://schemas.microsoft.com/office/webextensions/webextension/2010/11";
+const NS_WETP = "http://schemas.microsoft.com/office/webextensions/taskpanes/2010/11";
+const NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const REL_TASKPANES = "http://schemas.microsoft.com/office/2011/relationships/webextensiontaskpanes";
+const REL_WEBEXT = "http://schemas.microsoft.com/office/2011/relationships/webextension";
+const REL_DOCUMENT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+const CT_TASKPANES = "application/vnd.ms-office.webextensiontaskpanes+xml";
+const CT_WEBEXT = "application/vnd.ms-office.webextension+xml";
+const CT_DOCUMENT = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+const CT_SETTINGS = "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
+const REL_SETTINGS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+const SETTINGS = "word/settings.xml";
+const AUTO_SHOW = "Office.AutoShowTaskpaneWithDocument";
+const AUTO_SHOW_PROPERTY = `<we:property name="${AUTO_SHOW}" value="true"/>`;
+const CONTENT_TYPES$1 = "[Content_Types].xml";
+const ROOT_RELS = "_rels/.rels";
+const DOCUMENT = "word/document.xml";
+const DEFAULT_TASKPANES = "word/webextensions/taskpanes.xml";
+/** Adds the marker, or completes a partial one. `changed: false` returns the input bytes untouched. */
+function markPackage(pkg, opts) {
+	const files = unpack(pkg);
+	const edit = new PackageEdit(files);
+	const addinId = opts.addinId.toLowerCase();
+	const ours = Object.keys(files).find((name) => /^word\/webextensions\/webextension\d+\.xml$/.test(name) && referenceId(edit.text(name)) === addinId);
+	const webext = ours ?? edit.freeName("word/webextensions/webextension", ".xml");
+	if (ours) edit.set(ours, withAutoShow(edit.text(ours)));
+	else edit.set(webext, newWebExtension(opts));
+	edit.override(`/${webext}`, CT_WEBEXT);
+	const taskpanes = edit.taskpanesPath();
+	edit.override(`/${taskpanes}`, CT_TASKPANES);
+	const panesRels = relsPathFor(taskpanes);
+	const relId = edit.relationship(panesRels, REL_WEBEXT, relativeTarget(taskpanes, webext));
+	edit.set(taskpanes, withVisiblePane(edit.text(taskpanes) || emptyTaskpanes(), relId));
+	return edit.changed ? {
+		bytes: zipSync(files),
+		changed: true
+	} : {
+		bytes: pkg,
+		changed: false
+	};
+}
+/**
+* A minimal blank .docx, without marker. Word fills its styles from Normal.dotm (design §3); the
+* settings part only says "current Word", since without it Word opens it in Compatibility Mode.
+*/
+function blankPackage() {
+	return zipSync({
+		[CONTENT_TYPES$1]: strToU8(`${XML_DECL}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/${DOCUMENT}" ContentType="${CT_DOCUMENT}"/><Override PartName="/${SETTINGS}" ContentType="${CT_SETTINGS}"/></Types>`),
+		[ROOT_RELS]: strToU8(`${XML_DECL}<Relationships xmlns="${NS_PKG_RELS}"><Relationship Id="rId1" Type="${REL_DOCUMENT}" Target="${DOCUMENT}"/></Relationships>`),
+		[DOCUMENT]: strToU8(`${XML_DECL}<w:document xmlns:w="${NS_W}"><w:body><w:p/></w:body></w:document>`),
+		"word/_rels/document.xml.rels": strToU8(`${XML_DECL}<Relationships xmlns="${NS_PKG_RELS}"><Relationship Id="rId1" Type="${REL_SETTINGS}" Target="settings.xml"/></Relationships>`),
+		[SETTINGS]: strToU8(`${XML_DECL}<w:settings xmlns:w="${NS_W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`)
+	});
+}
+function unpack(pkg) {
+	let files;
+	try {
+		files = unzipSync(pkg);
+	} catch {
+		throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): it can't be read as a package.");
+	}
+	if (!files[DOCUMENT] || !files[CONTENT_TYPES$1] || !files[ROOT_RELS]) throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): word/document.xml is missing.");
+	return files;
+}
+/** Text edits on the unzipped package, remembering whether anything actually changed. */
+var PackageEdit = class {
+	files;
+	changed = false;
+	constructor(files) {
+		this.files = files;
+	}
+	text(name) {
+		const bytes = this.files[name];
+		return bytes ? strFromU8(bytes) : "";
+	}
+	set(name, xml) {
+		if (this.files[name] && this.text(name) === xml) return;
+		this.files[name] = strToU8(xml);
+		this.changed = true;
+	}
+	freeName(prefix, suffix) {
+		for (let n = 1;; n++) if (!this.files[`${prefix}${n}${suffix}`]) return `${prefix}${n}${suffix}`;
+	}
+	override(partName, contentType) {
+		const ct = this.text(CONTENT_TYPES$1);
+		if (ct.includes(`PartName="${partName}"`)) return;
+		this.set(CONTENT_TYPES$1, ct.replace("</Types>", `<Override PartName="${partName}" ContentType="${contentType}"/></Types>`));
+	}
+	/** The task panes part the root relationships point at, adding the relationship when missing. */
+	taskpanesPath() {
+		const existing = relationships(this.text(ROOT_RELS)).find((r) => r.type === REL_TASKPANES);
+		if (existing) return existing.target.replace(/^\//, "");
+		this.relationship(ROOT_RELS, REL_TASKPANES, DEFAULT_TASKPANES);
+		return DEFAULT_TASKPANES;
+	}
+	/** Id of the relationship of this type and target in a .rels part, adding it (and the part) when missing. */
+	relationship(relsPath, type, target) {
+		const xml = this.text(relsPath) || `${XML_DECL}<Relationships xmlns="${NS_PKG_RELS}"></Relationships>`;
+		const rels = relationships(xml);
+		const found = rels.find((r) => r.type === type && r.target === target);
+		if (found) return found.id;
+		const taken = new Set(rels.map((r) => r.id));
+		let n = 1;
+		while (taken.has(`rId${n}`)) n++;
+		const rel = `<Relationship Id="rId${n}" Type="${type}" Target="${target}"/>`;
+		this.set(relsPath, /<Relationships\b[^>]*\/>/.test(xml) ? xml.replace(/<Relationships\b([^>]*)\/>/, `<Relationships$1>${rel}</Relationships>`) : xml.replace("</Relationships>", `${rel}</Relationships>`));
+		return `rId${n}`;
+	}
+};
+function relationships(xml) {
+	return [...xml.matchAll(/<Relationship\b[^>]*>/g)].map((m) => ({
+		id: attr(m[0], "Id") ?? "",
+		type: attr(m[0], "Type") ?? "",
+		target: attr(m[0], "Target") ?? ""
+	}));
+}
+function attr(tag, name) {
+	return new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+}
+function referenceId(webextXml) {
+	const tag = /<we:reference\b[^>]*>/.exec(webextXml)?.[0];
+	return tag ? attr(tag, "id")?.toLowerCase() : void 0;
+}
+function relsPathFor(part) {
+	const slash = part.lastIndexOf("/");
+	return `${part.slice(0, slash + 1)}_rels/${part.slice(slash + 1)}.rels`;
+}
+/** Target of `part` relative to the folder of `from` (both in the same folder here). */
+function relativeTarget(from, part) {
+	const dir = from.slice(0, from.lastIndexOf("/") + 1);
+	return part.startsWith(dir) ? part.slice(dir.length) : `/${part}`;
+}
+function newWebExtension(opts) {
+	return `${XML_DECL}<we:webextension xmlns:we="${NS_WE}" id="{${randomUUID().toUpperCase()}}"><we:reference id="${opts.addinId}" version="${officeVersion(opts.version)}" store="developer" storeType="Registry"/><we:alternateReferences/><we:properties>${AUTO_SHOW_PROPERTY}</we:properties><we:bindings/><we:snapshot xmlns:r="${NS_R}"/></we:webextension>`;
+}
+function withAutoShow(xml) {
+	const existing = new RegExp(`<we:property\\b[^>]*name="${AUTO_SHOW}"[^>]*/>`).exec(xml)?.[0];
+	if (existing) return xml.replace(existing, AUTO_SHOW_PROPERTY);
+	if (xml.includes("<we:properties/>")) return xml.replace("<we:properties/>", `<we:properties>${AUTO_SHOW_PROPERTY}</we:properties>`);
+	if (xml.includes("</we:properties>")) return xml.replace("</we:properties>", `${AUTO_SHOW_PROPERTY}</we:properties>`);
+	const props = `<we:properties>${AUTO_SHOW_PROPERTY}</we:properties>`;
+	return xml.includes("<we:bindings") ? xml.replace("<we:bindings", `${props}<we:bindings`) : xml.replace("</we:webextension>", `${props}</we:webextension>`);
+}
+function emptyTaskpanes() {
+	return `${XML_DECL}<wetp:taskpanes xmlns:wetp="${NS_WETP}"></wetp:taskpanes>`;
+}
+/** Makes the pane that references `relId` visible, adding it when there is none. */
+function withVisiblePane(xml, relId) {
+	const doc = /<wetp:taskpanes\b[^>]*\/>/.test(xml) ? xml.replace(/<wetp:taskpanes\b([^>]*)\/>/, "<wetp:taskpanes$1></wetp:taskpanes>") : xml;
+	const panes = [...doc.matchAll(/<wetp:taskpane\b[^>]*>[\s\S]*?<\/wetp:taskpane>/g)].map((m) => m[0]);
+	const ours = panes.find((p) => p.includes(`r:id="${relId}"`));
+	if (ours) {
+		const open = /<wetp:taskpane\b[^>]*>/.exec(ours)[0];
+		const visible = /\svisibility="[^"]*"/.test(open) ? open.replace(/\svisibility="[^"]*"/, " visibility=\"1\"") : open.replace("<wetp:taskpane", "<wetp:taskpane visibility=\"1\"");
+		return doc.replace(ours, ours.replace(open, visible));
+	}
+	const pane = `<wetp:taskpane dockstate="right" visibility="1" width="350" row="${panes.length}"><wetp:webextensionref xmlns:r="${NS_R}" r:id="${relId}"/></wetp:taskpane>`;
+	return doc.replace("</wetp:taskpanes>", `${pane}</wetp:taskpanes>`);
+}
+// packages/bridge/dist/autoopen/node-marker.js
+const execFileAsync$1 = promisify(execFile);
+/**
+* A copy that keeps mode, ACLs and extended attributes. On macOS Node's copyFile drops every
+* extended attribute, the download quarantine included (libuv 1.52), so `cp -p` makes it there.
+* Elsewhere copyFile is Windows' CopyFileW, which keeps alternate streams (Mark of the Web).
+*/
+async function copyPreserving(src, dest) {
+	if (process.platform === "darwin") await execFileAsync$1("/bin/cp", [
+		"-p",
+		src,
+		dest
+	]);
+	else await copyFile(src, dest, constants.COPYFILE_EXCL);
+}
+/**
+* The auto-open marker on the user's files. The only write it does is open_document's, to the file
+* it was given, and it's atomic: a temporary file next to it, renamed over it.
+*/
+var NodeAutoOpenMarker = class {
+	opts;
+	constructor(opts) {
+		this.opts = opts;
+	}
+	async markFile(absPath) {
+		if (!this.opts.addinId) throw new BridgeError("INVALID_OP", "Office Bridge isn't set up on this computer (no add-in id). Run setup.");
+		let original;
+		try {
+			original = await readFile(absPath);
+		} catch (e) {
+			throw new BridgeError("INVALID_OP", `Can't read ${absPath}: ${e.code ?? String(e)}.`);
+		}
+		const { bytes, changed } = markPackage(original, this.opts);
+		if (!changed) return "already_marked";
+		const temp = join(dirname(absPath), `.~ob-${basename(absPath)}.${randomBytes(4).toString("hex")}.tmp`);
+		try {
+			await access(absPath, constants.W_OK);
+			await copyPreserving(absPath, temp);
+			await writeFile(temp, bytes);
+			await rename(temp, absPath);
+			return "marked";
+		} catch {
+			await rm(temp, { force: true }).catch(() => void 0);
+			return "unwritable";
+		}
+	}
+	markBase64(b64) {
+		if (!this.opts.addinId) return void 0;
+		try {
+			return Buffer.from(markPackage(Buffer.from(b64, "base64"), this.opts).bytes).toString("base64");
+		} catch {
+			return;
+		}
+	}
+	blankBase64() {
+		const blank = blankPackage();
+		const bytes = this.opts.addinId ? markPackage(blank, this.opts).bytes : blank;
+		return Buffer.from(bytes).toString("base64");
+	}
+};
+// packages/bridge/dist/autoopen/word-app.js
+const execFileAsync = promisify(execFile);
+const defaultRunner = async (cmd, args, timeoutMs) => (await execFileAsync(cmd, args, {
+	timeout: timeoutMs,
+	encoding: "utf8",
+	windowsHide: true
+})).stdout;
+const OSASCRIPT_TIMEOUT_MS = 1e4;
+const OPEN_TIMEOUT_MS = 3e4;
+/** Asked outside any `tell`: telling Word would launch it, and could trigger macOS's permission prompt. */
+const IS_RUNNING = "application \"Microsoft Word\" is running";
+/**
+* One "saved<TAB>name<TAB>posix path" line per window. Word gives HFS paths, "" for never-saved
+* documents, and possibly a URL for documents opened from OneDrive or SharePoint.
+*/
+const LIST = `set out to ""
+tell application "Microsoft Word"
+  repeat with i from 1 to (count of windows)
+    set d to document of window i
+    set fn to full name of d
+    set p to ""
+    if fn is not "" then
+      try
+        set p to POSIX path of fn
+      on error
+        set p to fn
+      end try
+    end if
+    set out to out & ((saved of d) as string) & tab & (name of d) & tab & p & linefeed
+  end repeat
+end tell
+return out`;
+/** Closes the window whose document is argv[1], only if Word says it's saved. */
+const CLOSE = `on run argv
+  set target to item 1 of argv
+  tell application "Microsoft Word"
+    repeat with i from 1 to (count of windows)
+      set d to document of window i
+      set fn to full name of d
+      if fn is not "" then
+        if (POSIX path of fn) is target then
+          if saved of d then
+            close d saving no
+            return "closed"
+          end if
+          return "unsaved"
+        end if
+      end if
+    end repeat
+  end tell
+  return "missing"
+end run`;
+const osascriptArgs = (script, argv = []) => [...script.split("\n").flatMap((line) => ["-e", line]), ...argv];
+/** Word on this computer: osascript on macOS, the default file handler on Windows. */
+function createWordApp(opts = {}) {
+	const platform = opts.platform ?? process.platform;
+	const run = opts.run ?? defaultRunner;
+	const exists = opts.exists ?? existsSync;
+	const realpath = opts.realpath ?? realpathSync.native;
+	const paths = platform === "win32" ? win32 : posix;
+	const canonical = async (absPath) => {
+		let resolved = absPath;
+		try {
+			resolved = realpath(absPath);
+		} catch {}
+		return resolved.normalize("NFC");
+	};
+	/** Word's owner file ("~$…") sits next to an open document; its name drops up to two characters. */
+	const lockState = (target) => {
+		const dir = paths.dirname(target);
+		const name = paths.basename(target);
+		return [
+			name,
+			name.slice(1),
+			name.slice(2)
+		].map((n) => paths.join(dir, `~$${n}`)).some((c) => exists(c)) ? "unknown" : "closed";
+	};
+	const listOpen = async () => {
+		return (await run("osascript", osascriptArgs(LIST), OSASCRIPT_TIMEOUT_MS)).split("\n").map((line) => line.replace(/\r$/, "").split("	")).filter((cols) => cols.length >= 3).map(([saved = "", name = "", ...rest]) => ({
+			saved: saved.trim() === "true",
+			name,
+			path: rest.join("	")
+		}));
+	};
+	const findOpen = async (target, docs) => {
+		for (const doc of docs ?? await listOpen()) if (doc.path.startsWith("/") && await canonical(doc.path) === target) return doc;
+	};
+	if (platform === "darwin") return {
+		canonical,
+		async openState(absPath) {
+			const target = await canonical(absPath);
+			try {
+				if (!((await run("osascript", ["-e", IS_RUNNING], OSASCRIPT_TIMEOUT_MS)).trim() === "true")) return "closed";
+				const docs = await listOpen();
+				const doc = await findOpen(target, docs);
+				if (doc) return doc.saved ? "saved" : "unsaved";
+				const name = paths.basename(target);
+				return docs.some((d) => d.name.normalize("NFC") === name) ? "unknown" : "closed";
+			} catch {
+				return lockState(target);
+			}
+		},
+		async close(absPath) {
+			const target = await canonical(absPath);
+			const doc = await findOpen(target);
+			if (!doc) return;
+			if ((await run("osascript", osascriptArgs(CLOSE, [doc.path]), OSASCRIPT_TIMEOUT_MS)).trim() === "unsaved") throw new BridgeError("INVALID_OP", `${paths.basename(target)} has unsaved changes in Word; it was not closed.`);
+		},
+		async open(absPath) {
+			await run("open", [
+				"-a",
+				"Microsoft Word",
+				absPath
+			], OPEN_TIMEOUT_MS);
+		}
+	};
+	const unsupported = () => new BridgeError("UNSUPPORTED", "Opening and closing Word documents is only available on macOS and Windows.");
+	return {
+		canonical,
+		async openState(absPath) {
+			return lockState(await canonical(absPath));
+		},
+		async close() {
+			throw platform === "win32" ? new BridgeError("UNSUPPORTED", "Closing a Word document isn't available on Windows yet.") : unsupported();
+		},
+		async open(absPath) {
+			if (platform !== "win32") throw unsupported();
+			await run("rundll32", ["url.dll,FileProtocolHandler", absPath], OPEN_TIMEOUT_MS);
+		}
+	};
+}
 // packages/bridge/dist/files.js
 /** The only place Office Bridge touches the user's files: reading a base/image, writing a requested PDF. */
 var NodeFileAccess = class {
@@ -27236,7 +28640,7 @@ const drainIncoming = (incoming) => {
 	incomingWithDrainState[incomingDraining] = true;
 	if (incoming instanceof Http2ServerRequest) {
 		try {
-			incoming.stream?.close?.(constants.NGHTTP2_NO_ERROR);
+			incoming.stream?.close?.(constants$1.NGHTTP2_NO_ERROR);
 		} catch {}
 		return;
 	}
@@ -28607,6 +30011,11 @@ async function startDaemon(opts) {
 		ctx: {
 			registry,
 			files: new NodeFileAccess(),
+			marker: new NodeAutoOpenMarker({
+				addinId: opts.addinId,
+				version: opts.version
+			}),
+			word: createWordApp(),
 			config: opts.config,
 			log: (e, d) => opts.logger.info(e, d)
 		},
@@ -73216,7 +74625,8 @@ async function runDaemon() {
 			newDocTimeoutMs: config.newDocTimeoutMs
 		},
 		logger,
-		version: VERSION
+		version: VERSION,
+		addinId: config.addinId
 	});
 	writeFileSync(paths.lock, String(process.pid));
 	const stop = () => void daemon.close();
@@ -73225,19 +74635,6 @@ async function runDaemon() {
 	await daemon.closed;
 	if (existsSync(paths.lock) && readFileSync(paths.lock, "utf8") === String(process.pid)) rmSync(paths.lock);
 	process.exit(0);
-}
-// packages/bridge/dist/cli/manifest.js
-const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function renderManifest(template, v) {
-	if (!GUID_RE.test(v.addinId)) throw new Error(`Add-in id must be a GUID (got "${v.addinId}").`);
-	const parts = v.version.split(".").map((n) => String(Number.parseInt(n, 10) || 0));
-	while (parts.length < 4) parts.push("0");
-	const values = {
-		ADDIN_ID: v.addinId,
-		VERSION: parts.slice(0, 4).join("."),
-		BASE: `https://localhost:${v.port}`
-	};
-	return template.replace(/\{\{(\w+)\}\}/g, (m, key) => values[key] ?? m);
 }
 // packages/bridge/dist/cli/sideload.js
 const WIN_KEY = "HKCU\\Software\\Microsoft\\Office\\16.0\\WEF\\Developer";

@@ -1,7 +1,7 @@
 /** Sent to every MCP client in `instructions`, so any agent gets the basics even without the skill. */
 export const SERVER_INSTRUCTIONS = `Office Bridge edits the Word documents the user has open, live, through Office.js.
 - Never create temporary files, scripts or unzip .docx files to work on an open document: use these tools.
-- Start with list_documents. If none is connected, ask the user to open Word and the Office Bridge panel (Home tab).
+- Start with list_documents. If none is connected and the user named or pointed to a local .docx, call open_document with its absolute path; otherwise ask the user to open the document in Word.
   If several are connected, pass doc explicitly.
 - Read before editing: read_document with detail outline for large documents, then ranges with from/to.
   Ids (p12, t3) are only valid during the current Word session.

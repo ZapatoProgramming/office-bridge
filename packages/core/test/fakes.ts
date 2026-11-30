@@ -1,3 +1,4 @@
+import type { AutoOpenMarker, MarkFileResult, OpenState, WordApp } from "../src/commands/types.js";
 import type { ApplyRequest, ApplyResult, DocInfo, DocumentHost, RevertResult } from "../src/kernel/host.js";
 import type { Capabilities, Hello } from "../src/kernel/protocol.js";
 import type { ContentMode, ReadResult, StyleInfo } from "../src/hosts/word/model.js";
@@ -97,5 +98,52 @@ export class FakeHost implements DocumentHost {
   }
   async loadBase(req: { base64: string; content: ContentMode }) {
     this.log("loadBase", req);
+  }
+}
+
+/** Records every call of FakeMarker and FakeWord in one list, so tests can check their order. */
+export type CallLog = string[];
+
+export class FakeMarker implements AutoOpenMarker {
+  fileResult: MarkFileResult = "marked";
+  /** When set, markFile throws it (a file that can't be read or isn't a .docx package). */
+  fileError?: Error;
+  base64Result: (b64: string) => string | undefined = (b64) => `M:${b64}`;
+  constructor(readonly log: CallLog = []) {}
+  async markFile(absPath: string): Promise<MarkFileResult> {
+    this.log.push(`markFile ${absPath}`);
+    if (this.fileError) throw this.fileError;
+    return this.fileResult;
+  }
+  markBase64(b64: string): string | undefined {
+    this.log.push("markBase64");
+    return this.base64Result(b64);
+  }
+  blankBase64(): string {
+    this.log.push("blankBase64");
+    return "BLANK";
+  }
+}
+
+export class FakeWord implements WordApp {
+  state: OpenState = "closed";
+  /** canonical() maps these paths; anything else comes back unchanged. */
+  aliases: Record<string, string> = {};
+  /** Runs when open() is called, e.g. to attach the document's panel. */
+  onOpen?: () => void;
+  constructor(readonly log: CallLog = []) {}
+  async canonical(absPath: string): Promise<string> {
+    return this.aliases[absPath] ?? absPath;
+  }
+  async openState(absPath: string): Promise<OpenState> {
+    this.log.push(`openState ${absPath}`);
+    return this.state;
+  }
+  async close(absPath: string): Promise<void> {
+    this.log.push(`close ${absPath}`);
+  }
+  async open(absPath: string): Promise<void> {
+    this.log.push(`open ${absPath}`);
+    this.onOpen?.();
   }
 }

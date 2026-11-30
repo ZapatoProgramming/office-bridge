@@ -57,7 +57,8 @@
                     <bt:Image size="80" resid="Icon.80"/>
                   </Icon>
                   <Action xsi:type="ShowTaskpane">
-                    <TaskpaneId>OfficeBridge.Taskpane</TaskpaneId>
+                    <!-- This id makes Word open the panel with documents that carry the auto-open marker. -->
+                    <TaskpaneId>Office.AutoShowTaskpaneWithDocument</TaskpaneId>
                     <SourceLocation resid="Taskpane.Url"/>
                   </Action>
                 </Control>

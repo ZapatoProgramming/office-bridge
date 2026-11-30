@@ -30,7 +30,7 @@ overwrite text you're typing.
    `localhost` and your system asks you to trust it. Word only loads add-ins over HTTPS. Then Claude
    installs the Word add-in. On a Mac, if macOS blocks copying the add-in into Word's folder, Finder
    opens with the steps to copy it yourself.
-3. Quit Word completely, open it again, open a document and click **Home → Office Bridge**.
+3. Quit Word completely and open it again.
 4. In Claude Code, run `/mcp` and reconnect `office`, or start a new session.
 
 ## Install for other agents
@@ -45,6 +45,12 @@ No build is needed. Then add an MCP server to your agent with the command `node`
 [integrations/README.md](integrations/README.md) for Codex, Gemini CLI and Cursor.
 
 ## Use
+
+Ask the agent to open a document ("open ~/Documents/report.docx") and it opens in Word with the
+Office Bridge panel already connected. To do that, the agent writes a small auto-open marker into
+the `.docx`. Word keeps it when you save, so the panel opens by itself the next time too. The first
+time, macOS may ask you to let the agent control Word. You can also open a document yourself and
+click **Home → Office Bridge**.
 
 Keep the Office Bridge panel open in each document you want the agent to work on, and ask for things
 in plain words:
@@ -74,6 +80,8 @@ installed from source.
 - **The panel is blank or shows a certificate error.** Run `status`, then `setup` again.
 - **The add-in isn't in Word.** Quit Word completely and reopen it. On Mac, also look under
   **Home → Add-ins**.
+- **A document opens with an empty panel, or without one.** If you installed Office Bridge before
+  documents could open with the panel, run `setup` again and restart Word.
 - **The agent can't start the server.** It needs `node` on the PATH it was launched with. If you use
   nvm, start the agent from a terminal, or use the full path that `which node` prints.
 - **Logs** are in `~/.office-bridge/logs/`.

@@ -6,7 +6,9 @@
   "bin": {
     "office-bridge": "dist/cli/index.js"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=22.19"
   },
@@ -18,6 +20,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@office-bridge/core": "0.1.0",
+    "fflate": "^0.8.3",
     "selfsigned": "^5.5.0",
     "undici": "^8.13.1",
     "ws": "^8.23.0",

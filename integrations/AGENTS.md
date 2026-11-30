@@ -19,8 +19,12 @@ The user has Word open and watches every change appear as you make it. You work 
    will trust a local certificate (their system asks them to confirm) and install the Word add-in,
    call `setup`, and pass on the steps it returns.
 1. `list_documents`.
-   - None connected: ask the user to open the document in Word and click **Home → Office Bridge**.
-     Don't look for workarounds with files.
+   - None connected: if the user named or pointed to a local `.docx`, call `open_document` with
+     its absolute path. It opens the file in Word with the panel connected (the first time, macOS
+     may ask the user to let the agent control Word). Otherwise ask the user to open it. Don't look
+     for workarounds with files.
+   - `open_document` returns `needs_user` when the file is open in Word with unsaved changes: pass
+     its hint on, and never ask the user to discard their changes.
    - Several connected: pass `doc` on every call. If it isn't obvious which one the user means,
      ask.
    - `cloud: true`: before the first edit, tell the user once that AutoSave may save each change
@@ -93,8 +97,8 @@ the open document.
   - `keep`: the whole text, as a starting draft;
   - `outline`: only its headings, as a skeleton;
   - `clear`: only the formatting.
-- `new_window` opens a new Word window. The user must click **Home → Office Bridge** in it. If the
-  result is `waiting_for_panel`, ask them to, then call `list_documents`.
+- `new_window` opens a new Word window, and its panel opens and connects by itself. If the result
+  is `waiting_for_panel`, follow its hint, then call `list_documents`.
 - The base document's agent metadata (such as its writing style) is not copied. If the base had a
   `writing_style`, offer to reuse it.
 

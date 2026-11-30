@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { renderManifest } from "../src/cli/manifest.js";
+import { officeVersion, renderManifest } from "../src/cli/manifest.js";
 
 const TEMPLATE = readFileSync(
   fileURLToPath(new URL("../../word-addin/manifest.template.xml", import.meta.url)),
@@ -25,8 +25,18 @@ describe("renderManifest", () => {
     expect(xml).toContain("<Version>0.1.0.0</Version>");
   });
 
+  it("the button's task pane auto-opens with marked documents", () => {
+    expect(xml).toContain("<TaskpaneId>Office.AutoShowTaskpaneWithDocument</TaskpaneId>");
+    expect(xml).not.toContain("OfficeBridge.Taskpane");
+  });
+
   it("leaves no placeholder unreplaced", () => {
     expect(xml).not.toMatch(/\{\{\w+\}\}/);
+  });
+
+  it("officeVersion pads or trims a version to four parts", () => {
+    expect(officeVersion("0.1.0")).toBe("0.1.0.0");
+    expect(officeVersion("1.2.3.4.5")).toBe("1.2.3.4");
   });
 
   it("rejects an add-in id that isn't a GUID", () => {

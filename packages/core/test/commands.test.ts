@@ -3,7 +3,7 @@ import { createCatalog } from "../src/commands/catalog.js";
 import { PartialFailure, type CommandContext, type FileAccess } from "../src/commands/types.js";
 import { BridgeError } from "../src/kernel/errors.js";
 import { DocumentRegistry } from "../src/kernel/registry.js";
-import { FakeHost, hello } from "./fakes.js";
+import { FakeHost, FakeMarker, FakeWord, hello, type CallLog } from "./fakes.js";
 
 class FakeFiles implements FileAccess {
   reads: string[] = [];
@@ -17,16 +17,21 @@ class FakeFiles implements FileAccess {
   }
 }
 
-function setup(opts: { allowScripts?: boolean } = {}) {
+function setup(opts: { allowScripts?: boolean; newDocTimeoutMs?: number } = {}) {
   const registry = new DocumentRegistry();
   const host = new FakeHost();
   const entry = registry.attach(hello(), host);
   const files = new FakeFiles();
+  const calls: CallLog = [];
+  const marker = new FakeMarker(calls);
+  const word = new FakeWord(calls);
   const logs: Array<{ event: string; data?: unknown }> = [];
   const ctx: CommandContext = {
     registry,
     files,
-    config: { allowScripts: opts.allowScripts ?? true, newDocTimeoutMs: 50 },
+    marker,
+    word,
+    config: { allowScripts: opts.allowScripts ?? true, newDocTimeoutMs: opts.newDocTimeoutMs ?? 50 },
     log: (event, data) => logs.push({ event, data }),
   };
   const catalog = createCatalog();
@@ -35,7 +40,7 @@ function setup(opts: { allowScripts?: boolean } = {}) {
     if (!cmd) throw new Error(`no command ${name}`);
     return cmd.run(ctx, cmd.input.parse(input));
   };
-  return { registry, host, entry, files, logs, run, catalog };
+  return { registry, host, entry, files, marker, word, calls, logs, run, catalog };
 }
 
 async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
@@ -61,6 +66,7 @@ describe("catalog", () => {
         "list_documents",
         "list_styles",
         "new_document",
+        "open_document",
         "read_document",
         "run_officejs",
         "save_document",
@@ -229,6 +235,138 @@ describe("new_document", () => {
     const res = (await pending) as { doc: string; status: string };
     expect(res).toMatchObject({ doc: "doc2", status: "connected" });
     expect(newHost.metadata).toEqual({});
+  });
+
+  const createArgs = (host: FakeHost) => host.calls.find((c) => c.method === "createDocument")?.args;
+
+  it("new_window sends the base marked in memory", async () => {
+    const { registry, host, files, run } = setup();
+    const pending = run("new_document", { from: "/Users/me/base.docx", content: "keep" });
+    setTimeout(() => registry.attach(hello({ sessionKey: "new", title: "Document2" }), new FakeHost()), 5);
+    await expect(pending).resolves.toMatchObject({ status: "connected" });
+    expect(createArgs(host)).toEqual({ base64: "M:QUJD", content: "keep" });
+    expect(files.writes).toEqual([]);
+  });
+
+  it("new_window blank sends the marked minimal document", async () => {
+    const { host, run } = setup();
+    await run("new_document", {});
+    expect(createArgs(host)).toEqual({ base64: "BLANK", content: "keep" });
+  });
+
+  it("falls back to the unmarked base and the manual hint when it can't be marked", async () => {
+    const { host, marker, run } = setup();
+    marker.base64Result = () => undefined;
+    const res = (await run("new_document", { from: "/Users/me/base.docx", content: "outline" })) as { hint: string };
+    expect(createArgs(host)).toEqual({ base64: "QUJD", content: "outline" });
+    expect(res.hint).toContain("Ask the user to open the Office Bridge panel");
+  });
+
+  it("a marked new window that doesn't connect in time gets the wait-then-click hint", async () => {
+    const { run } = setup();
+    const res = (await run("new_document", { from: "/Users/me/base.docx", content: "keep" })) as {
+      status: string;
+      hint: string;
+    };
+    expect(res.status).toBe("waiting_for_panel");
+    expect(res.hint).toContain("hasn't connected yet");
+  });
+});
+
+describe("open_document", () => {
+  const PATH = "/Users/me/Informe.docx";
+  const effects = (calls: CallLog) => calls.filter((c) => /^(close|markFile|open) /.test(c));
+
+  it("returns the connected document when Word already has it with the panel", async () => {
+    const { registry, word, calls, run } = setup();
+    registry.attach(hello({ sessionKey: "tmp", url: "/tmp/x.docx", title: "x.docx" }), new FakeHost());
+    word.aliases = { "/tmp/x.docx": "/private/tmp/x.docx" };
+    const res = await run("open_document", { path: "/private/tmp/x.docx" });
+    expect(res).toEqual({ doc: "doc2", status: "already_connected" });
+    expect(effects(calls)).toEqual([]);
+  });
+
+  it("refuses to reopen a document with unsaved changes", async () => {
+    const { word, calls, run } = setup();
+    word.state = "unsaved";
+    const res = await run("open_document", { path: PATH });
+    expect(res).toBeInstanceOf(PartialFailure);
+    expect((res as PartialFailure).payload).toMatchObject({ status: "needs_user", reason: "unsaved_changes" });
+    expect(effects(calls)).toEqual([]);
+  });
+
+  it("asks the user when Word can't be asked and the file looks open", async () => {
+    const { word, calls, run } = setup();
+    word.state = "unknown";
+    const res = await run("open_document", { path: PATH });
+    expect((res as PartialFailure).payload).toMatchObject({ status: "needs_user", reason: "cannot_check" });
+    expect(effects(calls)).toEqual([]);
+  });
+
+  it("closes a saved open document, marks it and opens it again", async () => {
+    const { registry, word, calls, run } = setup();
+    word.state = "saved";
+    word.onOpen = () => registry.attach(hello({ sessionKey: "reopened", url: PATH }), new FakeHost());
+    const res = await run("open_document", { path: PATH });
+    expect(res).toMatchObject({ status: "connected" });
+    expect(effects(calls)).toEqual([`close ${PATH}`, `markFile ${PATH}`, `open ${PATH}`]);
+  });
+
+  it("reopens a document it closed when the marker can't be written into it", async () => {
+    const { word, marker, calls, run } = setup();
+    word.state = "saved";
+    marker.fileError = new BridgeError("INVALID_OP", "The file isn't a Word document (.docx).");
+    expect(await codeOf(run("open_document", { path: PATH }))).toBe("INVALID_OP");
+    expect(effects(calls)).toEqual([`close ${PATH}`, `markFile ${PATH}`, `open ${PATH}`]);
+  });
+
+  it("doesn't open a document it didn't close when the marker fails", async () => {
+    const { marker, calls, run } = setup();
+    marker.fileError = new BridgeError("INVALID_OP", "The file isn't a Word document (.docx).");
+    expect(await codeOf(run("open_document", { path: PATH }))).toBe("INVALID_OP");
+    expect(effects(calls)).toEqual([`markFile ${PATH}`]);
+  });
+
+  it("marks, opens and returns the document whose panel connects", async () => {
+    const { registry, word, run } = setup();
+    word.onOpen = () => {
+      registry.attach(hello({ sessionKey: "other", url: "/Users/me/Otro.docx" }), new FakeHost());
+      registry.attach(hello({ sessionKey: "wanted", url: PATH }), new FakeHost());
+    };
+    const res = await run("open_document", { path: PATH });
+    expect(res).toEqual({ doc: "doc3", status: "connected", marked: true });
+  });
+
+  it("returns waiting_for_panel when the panel doesn't connect in time", async () => {
+    const { run } = setup();
+    const res = await run("open_document", { path: PATH });
+    expect(res).toMatchObject({ status: "waiting_for_panel", marked: true });
+    expect((res as { hint: string }).hint).toContain("list_documents");
+  });
+
+  it("opens without marker and asks for the click when the file can't be written", async () => {
+    const { marker, calls, run } = setup({ newDocTimeoutMs: 2000 });
+    marker.fileResult = "unwritable";
+    const started = Date.now();
+    const res = await run("open_document", { path: PATH });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(effects(calls)).toEqual([`markFile ${PATH}`, `open ${PATH}`]);
+    expect(res).toMatchObject({ status: "waiting_for_panel", marked: false });
+    expect((res as { hint: string }).hint).toContain("Home → Office Bridge");
+  });
+
+  it("accepts .DOCX and .docm and rejects other files before touching anything", async () => {
+    const { registry, word, calls, run } = setup();
+    word.onOpen = () => registry.attach(hello({ sessionKey: "up", url: "/a/INFORME.DOCX" }), new FakeHost());
+    await expect(run("open_document", { path: "/a/INFORME.DOCX" })).resolves.toMatchObject({ status: "connected" });
+    calls.length = 0;
+    expect(await codeOf(run("open_document", { path: "/a/x.doc" }))).toBe("INVALID_OP");
+    expect(await codeOf(run("open_document", { path: "/a/x.pdf" }))).toBe("INVALID_OP");
+    expect(await codeOf(run("open_document", { path: "a/x.docx" }))).toBe("INVALID_OP");
+    expect(calls).toEqual([]);
+    await expect(run("open_document", { path: "/a/macros.docm" })).resolves.toMatchObject({
+      status: "waiting_for_panel",
+    });
   });
 });
 
