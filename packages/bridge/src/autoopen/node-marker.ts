@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { access, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { BridgeError, type AutoOpenMarker, type MarkFileResult } from "@office-bridge/core";
-import { blankPackage, markPackage, type MarkerOptions } from "./marker.js";
+import { blankPackage, DEFAULT_LIMITS, markPackage, type MarkerOptions } from "./marker.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -32,8 +32,12 @@ export class NodeAutoOpenMarker implements AutoOpenMarker {
     }
     let original: Uint8Array;
     try {
+      if ((await stat(absPath)).size > DEFAULT_LIMITS.maxTotalBytes) {
+        throw new BridgeError("INVALID_OP", "The file is too large to add the auto-open marker to.");
+      }
       original = await readFile(absPath);
     } catch (e) {
+      if (e instanceof BridgeError) throw e;
       throw new BridgeError("INVALID_OP", `Can't read ${absPath}: ${(e as NodeJS.ErrnoException).code ?? String(e)}.`);
     }
     const { bytes, changed } = markPackage(original, this.opts);

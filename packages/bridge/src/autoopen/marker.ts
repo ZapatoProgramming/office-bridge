@@ -38,9 +38,22 @@ const ROOT_RELS = "_rels/.rels";
 const DOCUMENT = "word/document.xml";
 const DEFAULT_TASKPANES = "word/webextensions/taskpanes.xml";
 
+/** Caps on what unpacking may allocate, from the sizes the zip declares, checked before inflating. */
+export interface UnpackLimits {
+  maxEntries: number;
+  maxTotalBytes: number;
+}
+
+/** Far above any real Word document, far below what would take the daemon down. */
+export const DEFAULT_LIMITS: UnpackLimits = { maxEntries: 10_000, maxTotalBytes: 512 * 1024 * 1024 };
+
 /** Adds the marker, or completes a partial one. `changed: false` returns the input bytes untouched. */
-export function markPackage(pkg: Uint8Array, opts: MarkerOptions): { bytes: Uint8Array; changed: boolean } {
-  const files = unpack(pkg);
+export function markPackage(
+  pkg: Uint8Array,
+  opts: MarkerOptions,
+  limits: UnpackLimits = DEFAULT_LIMITS,
+): { bytes: Uint8Array; changed: boolean } {
+  const files = unpack(pkg, limits);
   const edit = new PackageEdit(files);
   const addinId = opts.addinId.toLowerCase();
 
@@ -91,11 +104,25 @@ export function blankPackage(): Uint8Array {
   });
 }
 
-function unpack(pkg: Uint8Array): Unzipped {
+function unpack(pkg: Uint8Array, limits: UnpackLimits): Unzipped {
   let files: Unzipped;
+  let entries = 0;
+  let total = 0;
   try {
-    files = unzipSync(pkg);
-  } catch {
+    // fflate inflates each entry into a buffer of its declared size, so checking the declared
+    // sizes first bounds the memory even for a zip bomb.
+    files = unzipSync(pkg, {
+      filter: (file) => {
+        entries += 1;
+        total += file.originalSize;
+        if (entries > limits.maxEntries || total > limits.maxTotalBytes) {
+          throw new BridgeError("INVALID_OP", "The file is too large to add the auto-open marker to.");
+        }
+        return true;
+      },
+    });
+  } catch (e) {
+    if (e instanceof BridgeError) throw e;
     throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): it can't be read as a package.");
   }
   if (!files[DOCUMENT] || !files[CONTENT_TYPES] || !files[ROOT_RELS]) {

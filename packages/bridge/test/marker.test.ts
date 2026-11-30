@@ -138,6 +138,21 @@ describe("markPackage", () => {
     expect(out["_rels/.rels"]!.match(/webextensiontaskpanes/g)).toHaveLength(1);
   });
 
+  it("refuses a package that would unpack past the limits, without unpacking it", () => {
+    const big = pkg({ ...PLAIN, "word/media/a.bin": "x".repeat(5000) });
+    const code = (f: () => unknown) => {
+      try {
+        f();
+        return undefined;
+      } catch (e) {
+        return (e as { code?: string }).code;
+      }
+    };
+    expect(code(() => markPackage(big, OPTS, { maxEntries: 100, maxTotalBytes: 4000 }))).toBe("INVALID_OP");
+    expect(code(() => markPackage(big, OPTS, { maxEntries: 3, maxTotalBytes: 1_000_000 }))).toBe("INVALID_OP");
+    expect(markPackage(big, OPTS, { maxEntries: 100, maxTotalBytes: 1_000_000 }).changed).toBe(true);
+  });
+
   it("rejects bytes that aren't a .docx package", () => {
     const code = (f: () => unknown) => {
       try {

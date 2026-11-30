@@ -355,6 +355,14 @@ describe("open_document", () => {
     expect((res as { hint: string }).hint).toContain("Home → Office Bridge");
   });
 
+  it("rejects network and device paths before touching anything", async () => {
+    const { calls, run } = setup();
+    for (const path of ["\\\\host\\share\\x.docx", "//host/share/x.docx", "\\\\?\\C:\\a\\x.docx", "\\\\.\\C:\\a\\x.docx"]) {
+      expect(await codeOf(run("open_document", { path }))).toBe("INVALID_OP");
+    }
+    expect(calls).toEqual([]);
+  });
+
   it("accepts .DOCX and .docm and rejects other files before touching anything", async () => {
     const { registry, word, calls, run } = setup();
     word.onOpen = () => registry.attach(hello({ sessionKey: "up", url: "/a/INFORME.DOCX" }), new FakeHost());

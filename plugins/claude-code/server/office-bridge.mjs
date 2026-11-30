@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, join, posix, resolve, sep, win3
 import { X509Certificate, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { createServer } from "node:https";
-import { access, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { createRequire as createRequire$1 } from "module";
 import { ServerResponse } from "node:http";
@@ -7011,6 +7011,7 @@ const openDocument = defineCommand({
 	input: object$1({ path: string().describe("Absolute path of a local .docx or .docm file") }),
 	async run(ctx, input) {
 		requireAbsolute$1(input.path, "path");
+		if (/^[\\/]{2}/.test(input.path)) throw new BridgeError("INVALID_OP", "open_document opens local files only, not network or device paths.");
 		if (!WORD_FILE.test(input.path)) throw new BridgeError("INVALID_OP", `open_document opens Word documents (.docx or .docm), not ${fileName(input.path)}.`);
 		const target = await ctx.word.canonical(input.path);
 		const name = fileName(target);
@@ -11771,9 +11772,14 @@ const CONTENT_TYPES$1 = "[Content_Types].xml";
 const ROOT_RELS = "_rels/.rels";
 const DOCUMENT = "word/document.xml";
 const DEFAULT_TASKPANES = "word/webextensions/taskpanes.xml";
+/** Far above any real Word document, far below what would take the daemon down. */
+const DEFAULT_LIMITS = {
+	maxEntries: 1e4,
+	maxTotalBytes: 536870912
+};
 /** Adds the marker, or completes a partial one. `changed: false` returns the input bytes untouched. */
-function markPackage(pkg, opts) {
-	const files = unpack(pkg);
+function markPackage(pkg, opts, limits = DEFAULT_LIMITS) {
+	const files = unpack(pkg, limits);
 	const edit = new PackageEdit(files);
 	const addinId = opts.addinId.toLowerCase();
 	const ours = Object.keys(files).find((name) => /^word\/webextensions\/webextension\d+\.xml$/.test(name) && referenceId(edit.text(name)) === addinId);
@@ -11807,11 +11813,19 @@ function blankPackage() {
 		[SETTINGS]: strToU8(`${XML_DECL}<w:settings xmlns:w="${NS_W}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`)
 	});
 }
-function unpack(pkg) {
+function unpack(pkg, limits) {
 	let files;
+	let entries = 0;
+	let total = 0;
 	try {
-		files = unzipSync(pkg);
-	} catch {
+		files = unzipSync(pkg, { filter: (file) => {
+			entries += 1;
+			total += file.originalSize;
+			if (entries > limits.maxEntries || total > limits.maxTotalBytes) throw new BridgeError("INVALID_OP", "The file is too large to add the auto-open marker to.");
+			return true;
+		} });
+	} catch (e) {
+		if (e instanceof BridgeError) throw e;
 		throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): it can't be read as a package.");
 	}
 	if (!files[DOCUMENT] || !files[CONTENT_TYPES$1] || !files[ROOT_RELS]) throw new BridgeError("INVALID_OP", "The file isn't a Word document (.docx): word/document.xml is missing.");
@@ -11940,8 +11954,10 @@ var NodeAutoOpenMarker = class {
 		if (!this.opts.addinId) throw new BridgeError("INVALID_OP", "Office Bridge isn't set up on this computer (no add-in id). Run setup.");
 		let original;
 		try {
+			if ((await stat(absPath)).size > DEFAULT_LIMITS.maxTotalBytes) throw new BridgeError("INVALID_OP", "The file is too large to add the auto-open marker to.");
 			original = await readFile(absPath);
 		} catch (e) {
+			if (e instanceof BridgeError) throw e;
 			throw new BridgeError("INVALID_OP", `Can't read ${absPath}: ${e.code ?? String(e)}.`);
 		}
 		const { bytes, changed } = markPackage(original, this.opts);

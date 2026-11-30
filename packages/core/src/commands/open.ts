@@ -34,6 +34,11 @@ export const openDocument = defineCommand({
   input: z.object({ path: z.string().describe("Absolute path of a local .docx or .docm file") }),
   async run(ctx, input) {
     requireAbsolute(input.path, "path");
+    // UNC and device paths (\\host\share, //host/share, \\?\, \\.\): opening one connects to
+    // another machine and can hand it the user's network credentials.
+    if (/^[\\/]{2}/.test(input.path)) {
+      throw new BridgeError("INVALID_OP", "open_document opens local files only, not network or device paths.");
+    }
     if (!WORD_FILE.test(input.path)) {
       throw new BridgeError("INVALID_OP", `open_document opens Word documents (.docx or .docm), not ${fileName(input.path)}.`);
     }
