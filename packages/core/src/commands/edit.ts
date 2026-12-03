@@ -9,7 +9,12 @@ export const applyEdits = defineCommand({
     "Apply a batch of edits to the open document; the user sees them happen in Word. Operations: " +
     "insert (before/after a block id, or start/end of a container), update (text/runs/md, style, align; keeps the id), " +
     "update_table (cells of a table, keeping its formatting; rows or cells), " +
-    "replace (a block by new blocks), delete (ids, or a from/to range), find_replace. " +
+    "replace (a block by new blocks), delete (ids, or a from/to range), find_replace, " +
+    "copy and move (blocks with all their formatting, e.g. a table to an appendix). " +
+    "Blocks: heading, paragraph, list_item (continue_list joins an existing list), table, image (align), " +
+    "equation (LaTeX or OMML), page_break; inline equations go in md as $…$ or as runs with math: true. " +
+    "New blocks take only the formatting you give, never the anchor's highlight or bold. Deleting what separates " +
+    "two tables keeps one empty paragraph (kept_empty) so they don't merge. " +
     "Group related changes into one call. The whole batch is validated before anything changes; with " +
     "on_error rollback (default) a failure mid-batch reverts it. Edits to blocks the user changed since your " +
     "last read fail with STALE_BLOCK. Returns batch_id and the ids of created blocks. " +

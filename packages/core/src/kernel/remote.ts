@@ -27,7 +27,7 @@ export function serveDocumentHost(peer: RpcPeer, host: DocumentHost): void {
     return host.setMetadata(key, value);
   });
   peer.handle(HOST_METHODS.clearMetadata, () => host.clearMetadata());
-  peer.handle(HOST_METHODS.save, () => host.save());
+  peer.handle(HOST_METHODS.save, (p) => host.save((p as { name?: string } | undefined) ?? {}));
   peer.handle(HOST_METHODS.runScript, (p) => host.runScript((p as { code: string }).code));
   peer.handle(HOST_METHODS.createDocument, (p) =>
     host.createDocument(p as Parameters<DocumentHost["createDocument"]>[0]),
@@ -50,7 +50,7 @@ export function createRemoteHost(peer: RpcPeer): DocumentHost {
     getMetadata: () => call("getMetadata"),
     setMetadata: (key, value) => call("setMetadata", { key, value }),
     clearMetadata: () => call("clearMetadata"),
-    save: () => call("save"),
+    save: (req) => call("save", req ?? {}),
     runScript: (code) => call("runScript", { code }),
     createDocument: (req) => call("createDocument", req),
     loadBase: (req) => call("loadBase", req),

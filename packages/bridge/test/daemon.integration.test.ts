@@ -146,7 +146,7 @@ describe("daemon", () => {
     const tools = await client.listTools();
     expect(tools.tools.map((t) => t.name)).toContain("apply_edits");
     expect(tools.tools.map((t) => t.name)).toContain("open_document");
-    expect(tools.tools).toHaveLength(13);
+    expect(tools.tools).toHaveLength(15);
 
     const res = await client.callTool({
       name: "apply_edits",

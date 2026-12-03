@@ -1,4 +1,14 @@
-import { contentToRuns, type Cell, type Run, type WriteBlock } from "@office-bridge/core";
+import {
+  BridgeError,
+  contentToRuns,
+  displayParagraphXml,
+  latexToOmml,
+  normalizeOmml,
+  ooxmlPackage,
+  type Cell,
+  type Run,
+  type WriteBlock,
+} from "@office-bridge/core";
 import { listStep, type ListKind } from "./list-step.js";
 import { alignmentOf, applyStyle, fontProps, headingBuiltIn } from "./style-map.js";
 import { isAddedTrailing } from "./trailing.js";
@@ -7,7 +17,10 @@ export type InsertPoint =
   | { kind: "para"; para: Word.Paragraph; where: "Before" | "After" }
   | { kind: "table"; table: Word.Table; where: "Before" | "After" }
   | { kind: "body"; body: Word.Body; where: "Start" | "End"; reuse?: Word.Paragraph }
-  /** An empty paragraph Word added after a table or page break (see trailing.ts): the next block goes into it. */
+  /**
+   * An empty paragraph right after a table or page break (one Word added, or ours after a table):
+   * the next block goes into it.
+   */
   | { kind: "into"; para: Word.Paragraph; afterTable: boolean };
 
 export type Created = { kind: "p"; para: Word.Paragraph } | { kind: "t"; table: Word.Table; first: Word.Paragraph };
@@ -19,6 +32,13 @@ export interface ListContext {
   levelsSet: Set<number>;
 }
 
+export interface WriteEnv {
+  /** Word can drop direct character formatting (font.reset), WordApiDesktop 1.3. */
+  fontReset: boolean;
+  /** The paragraph behind a block id the agent named (continue_list). */
+  paragraphOf(alias: string): Word.Paragraph | undefined;
+}
+
 /**
  * Inserts blocks in order at a point; each next block goes right after the previous one.
  * Returns the created blocks with uniqueLocalId loaded.
@@ -28,6 +48,7 @@ export async function insertBlocks(
   point: InsertPoint,
   blocks: readonly WriteBlock[],
   list: ListContext,
+  env: WriteEnv,
 ): Promise<Created[]> {
   const created: Created[] = [];
   const plainParas: Word.Paragraph[] = [];
@@ -35,11 +56,7 @@ export async function insertBlocks(
 
   for (const [index, block] of blocks.entries()) {
     if (block.type === "table") {
-      const nextBefore = await nextIdBefore(ctx, at);
-      const { table, first, spacer } = insertTable(at, block);
-      if (spacer) created.push({ kind: "p", para: spacer });
-      created.push({ kind: "t", table, first });
-      at = await pointAfterTable(ctx, table, nextBefore);
+      at = await insertTableAt(ctx, at, block, created, env);
       list.listId = undefined;
       continue;
     }
@@ -52,6 +69,7 @@ export async function insertBlocks(
       case "heading":
         if (block.style) applyStyle(para, block.style);
         else para.styleBuiltIn = headingBuiltIn(block.level) as Word.BuiltInStyleName;
+        clearDirectFormatting(para, env);
         writeRuns(para, contentToRuns(block));
         plainParas.push(para);
         list.listId = undefined;
@@ -60,12 +78,15 @@ export async function insertBlocks(
         if (block.style) applyStyle(para, block.style);
         else para.styleBuiltIn = Word.BuiltInStyleName.normal;
         if (block.align) para.alignment = alignmentOf(block.align);
+        clearDirectFormatting(para, env);
         writeRuns(para, contentToRuns(block));
         plainParas.push(para);
         list.listId = undefined;
         break;
       case "image": {
         para.styleBuiltIn = Word.BuiltInStyleName.normal;
+        if (block.align) para.alignment = alignmentOf(block.align);
+        clearDirectFormatting(para, env);
         const source = block.source as { base64: string };
         const pic = para.insertInlinePictureFromBase64(source.base64, "Start");
         pic.altTextDescription = block.alt_text;
@@ -77,8 +98,29 @@ export async function insertBlocks(
         list.listId = undefined;
         break;
       }
+      case "equation": {
+        // Inserted into a paragraph, Word drops the equation's justification: it goes in as a whole
+        // paragraph before the one just made, which then holds the next block (or goes, as after a
+        // table). Word for Mac may point that paragraph's proxy elsewhere after: reach it by id.
+        para.styleBuiltIn = Word.BuiltInStyleName.normal;
+        clearDirectFormatting(para, env);
+        para.load("uniqueLocalId");
+        await ctx.sync();
+        const holderId = para.uniqueLocalId;
+        const omml = block.latex !== undefined ? latexToOmml(block.latex) : normalizeOmml(block.omml!);
+        // A lone paragraph would go in inline, into the holder; an empty one after it merges there
+        // instead, and the equation stays a paragraph of its own.
+        const xml = ooxmlPackage(`${displayParagraphXml(omml, block.align ?? "center")}<w:p/>`);
+        const equation = para.getRange("Whole").insertOoxml(xml, "Before").paragraphs.getFirst();
+        created[created.length - 1] = { kind: "p", para: equation };
+        at = { kind: "into", para: ctx.document.getParagraphByUniqueLocalId(holderId), afterTable: false };
+        plainParas.push(equation);
+        list.listId = undefined;
+        break;
+      }
       case "page_break": {
         para.styleBuiltIn = Word.BuiltInStyleName.normal;
+        clearDirectFormatting(para, env);
         const before = para.getNextOrNullObject();
         before.load("uniqueLocalId");
         await ctx.sync();
@@ -95,21 +137,24 @@ export async function insertBlocks(
         break;
       }
       case "list_item":
-        await makeListItem(ctx, para, block, list, index === 0);
+        await makeListItem(ctx, para, block, list, index === 0, env);
+        clearDirectFormatting(para, env);
         writeRuns(para, contentToRuns(block));
         break;
     }
   }
 
   if (at.kind === "into") {
-    // Nothing went into the paragraph Word added. At the end it has to stay: make it a plain
-    // paragraph rather than a copy of the anchor (an empty heading). Elsewhere, remove it.
+    // Nothing went into the empty paragraph after the last table or break. It stays when it ends the
+    // container (Word needs it) or separates the table from a following one (they would merge);
+    // as a plain paragraph rather than a copy of the anchor. Otherwise it goes.
     const next = at.para.getNextOrNullObject();
-    next.load("uniqueLocalId");
+    next.load("uniqueLocalId,tableNestingLevel");
     await ctx.sync();
-    if (next.isNullObject) {
+    if (next.isNullObject || (at.afterTable && next.tableNestingLevel > 0)) {
       // Reported as created, so undo removes it along with the table or break before it.
       at.para.styleBuiltIn = Word.BuiltInStyleName.normal;
+      clearDirectFormatting(at.para, env);
       plainParas.push(at.para);
       created.push({ kind: "p", para: at.para });
     } else at.para.delete();
@@ -128,6 +173,17 @@ export async function insertBlocks(
   }
   if (detached) await ctx.sync();
   return created;
+}
+
+/**
+ * A new paragraph takes the paragraph mark of its anchor, with any direct formatting on it (a yellow
+ * highlight, bold): drop that, so it shows only its style and what the block asks for.
+ */
+function clearDirectFormatting(para: Word.Paragraph, env: WriteEnv): void {
+  const font = para.getRange("Whole").font;
+  if (env.fontReset) font.reset();
+  // reset() leaves the highlight on Word for Mac.
+  font.highlightColor = null as unknown as string;
 }
 
 function newParagraph(at: InsertPoint): Word.Paragraph {
@@ -149,57 +205,42 @@ function newParagraph(at: InsertPoint): Word.Paragraph {
 }
 
 /**
- * Id of the paragraph that follows the insertion point now: null at the end of the container,
- * undefined where a table can't leave a paragraph behind (inserting before a block).
+ * Adjacent tables merge in Word. A table goes in before a fresh empty paragraph (P) at the insertion
+ * point, so a paragraph always follows it, and the next block is written into P. When a table already
+ * ends right before P, an empty paragraph stays between them.
  */
-async function nextIdBefore(ctx: Word.RequestContext, at: InsertPoint): Promise<string | null | undefined> {
-  if (at.kind === "into") return null;
-  if (at.kind === "body") return at.where === "End" ? null : undefined;
-  if (at.kind !== "para" || at.where !== "After") return undefined;
-  const next = at.para.getNextOrNullObject();
-  next.load("uniqueLocalId");
+async function insertTableAt(
+  ctx: Word.RequestContext,
+  at: InsertPoint,
+  block: Extract<WriteBlock, { type: "table" }>,
+  created: Created[],
+  env: WriteEnv,
+): Promise<InsertPoint> {
+  const holder = newParagraph(at);
+  const prev = holder.getPreviousOrNullObject();
+  prev.load("tableNestingLevel");
   await ctx.sync();
-  return next.isNullObject ? null : next.uniqueLocalId;
-}
-
-async function pointAfterTable(ctx: Word.RequestContext, table: Word.Table, nextBefore: string | null | undefined): Promise<InsertPoint> {
-  if (nextBefore !== undefined) {
-    const after = table.getParagraphAfterOrNullObject();
-    after.load("uniqueLocalId,text");
-    await ctx.sync();
-    if (!after.isNullObject && isAddedTrailing({ nextBefore, after: { id: after.uniqueLocalId, text: after.text } })) {
-      return { kind: "into", para: after, afterTable: true };
-    }
+  if (!prev.isNullObject && prev.tableNestingLevel > 0) {
+    const spacer = holder.insertParagraph("", "Before");
+    spacer.styleBuiltIn = Word.BuiltInStyleName.normal;
+    clearDirectFormatting(spacer, env);
+    created.push({ kind: "p", para: spacer });
   }
-  return { kind: "table", table, where: "After" };
+  const { table, first } = insertTable(holder, block, env);
+  created.push({ kind: "t", table, first });
+  return { kind: "into", para: holder, afterTable: true };
 }
 
 function insertTable(
-  at: InsertPoint,
+  holder: Word.Paragraph,
   block: Extract<WriteBlock, { type: "table" }>,
-): { table: Word.Table; first: Word.Paragraph; spacer?: Word.Paragraph } {
+  env: WriteEnv,
+): { table: Word.Table; first: Word.Paragraph } {
   const rows = block.rows.length;
   const cols = Math.max(...block.rows.map((r) => r.length));
   const values = block.rows.map((r) => Array.from({ length: cols }, (_, c) => plainText(r[c])));
-
-  let table: Word.Table;
-  let spacer: Word.Paragraph | undefined;
-  if (at.kind === "para") table = at.para.insertTable(rows, cols, at.where, values);
-  else if (at.kind === "into") {
-    if (at.afterTable) {
-      // Adjacent tables merge in Word: the paragraph after the previous table stays between them.
-      spacer = at.para;
-      spacer.styleBuiltIn = Word.BuiltInStyleName.normal;
-      table = at.para.insertTable(rows, cols, "After", values);
-    } else table = at.para.insertTable(rows, cols, "Before", values);
-  } else if (at.kind === "table") {
-    // Adjacent tables merge in Word; keep a paragraph between them.
-    spacer = at.table.insertParagraph("", at.where);
-    spacer.styleBuiltIn = Word.BuiltInStyleName.normal;
-    table = spacer.insertTable(rows, cols, at.where, values);
-  } else if (at.reuse) {
-    table = at.reuse.insertTable(rows, cols, "Before", values);
-  } else table = at.body.insertTable(rows, cols, at.where, values);
+  const table = holder.insertTable(rows, cols, "Before", values);
+  if (env.fontReset) table.getRange("Whole").font.reset();
 
   if (block.header_rows) table.headerRowCount = block.header_rows;
   if (block.style) applyStyle(table, block.style);
@@ -221,7 +262,7 @@ function insertTable(
     }),
   );
   const first = table.getCell(0, 0).body.paragraphs.getFirst();
-  return spacer ? { table, first, spacer } : { table, first };
+  return { table, first };
 }
 
 async function makeListItem(
@@ -230,13 +271,34 @@ async function makeListItem(
   block: Extract<WriteBlock, { type: "list_item" }>,
   list: ListContext,
   first: boolean,
+  env: WriteEnv,
 ): Promise<void> {
-  if (block.style) {
-    applyStyle(para, block.style);
-    list.listId = undefined;
+  // The style goes first and the list on top of it, so the item stays in the list.
+  if (block.style) applyStyle(para, block.style);
+  para.load("isListItem");
+
+  if (block.continue_list !== undefined) {
+    const target = env.paragraphOf(block.continue_list);
+    const targetList = target?.listOrNullObject;
+    targetList?.load("id");
+    target?.load("style");
+    await ctx.sync();
+    if (!targetList || targetList.isNullObject) {
+      throw new BridgeError("INVALID_OP", `continue_list: ${block.continue_list} is not a list item.`, {
+        hint: "Pass the id of an item of the list to continue (read_document shows list items and their list_id).",
+      });
+    }
+    if (para.isListItem) para.detachFromList();
+    // Without a style of its own it looks like the items it joins, not like its neighbor.
+    if (!block.style && target) para.style = target.style;
+    para.attachToList(targetList.id, block.level);
+    // Join that list as it is formatted: redefining its levels would restyle its items.
+    list.listId = targetList.id;
+    list.kind = block.kind;
+    list.levelsSet = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
     return;
   }
-  para.load("isListItem");
+
   await ctx.sync();
   const building = list.listId !== undefined ? list.kind : undefined;
   let inheritedKind: ListKind | undefined;
@@ -264,7 +326,7 @@ async function makeListItem(
     case "start_new": {
       if (para.isListItem) para.detachFromList();
       // Otherwise it keeps the style of the paragraph it was inserted next to, such as a heading.
-      para.styleBuiltIn = Word.BuiltInStyleName.listParagraph;
+      if (!block.style) para.styleBuiltIn = Word.BuiltInStyleName.listParagraph;
       const l = para.startNewList();
       l.load("id");
       await ctx.sync();
@@ -286,7 +348,11 @@ async function makeListItem(
 /** Inserts runs as plain text first, then formats each range, so no run inherits from the previous one. */
 export function writeRuns(para: Word.Paragraph, runs: readonly Run[]): void {
   const ranges = runs.map((r) => para.insertText(r.text, "End"));
-  ranges.forEach((range, i) => formatRange(range, runs[i]!));
+  ranges.forEach((range, i) => {
+    const run = runs[i]!;
+    if (run.math) range.insertOoxml(ooxmlPackage(`<w:p>${latexToOmml(run.text)}</w:p>`), "Replace");
+    else formatRange(range, run);
+  });
 }
 
 function formatRange(range: Word.Range, run: Run): void {
@@ -299,7 +365,7 @@ function formatRange(range: Word.Range, run: Run): void {
 function plainText(cell: Cell | undefined): string {
   if (!cell) return "";
   return contentToRuns(cell)
-    .map((r) => r.text)
+    .map((r) => (r.math ? "" : r.text))
     .join("");
 }
 

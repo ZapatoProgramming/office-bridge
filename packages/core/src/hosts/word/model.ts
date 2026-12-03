@@ -20,6 +20,10 @@ export const Run = z
     size: z.number().positive().max(400).optional().describe("Font size in points"),
     char_style: z.string().optional().describe("Character style name"),
     link: z.string().optional().describe("Hyperlink URL"),
+    math: z
+      .boolean()
+      .optional()
+      .describe("The text is a LaTeX equation shown inline, e.g. { text: \"p_i\", math: true }"),
   })
   .strict();
 export type Run = z.infer<typeof Run>;
@@ -30,7 +34,7 @@ const contentFields = {
   md: z
     .string()
     .optional()
-    .describe("Shorthand: **bold**, *italic*, `code`, [text](url); backslash escapes a marker"),
+    .describe("Shorthand: **bold**, *italic*, `code`, [text](url), $inline LaTeX math$; backslash escapes a marker"),
 };
 
 export interface Content {
@@ -82,7 +86,11 @@ export const ListItemBlock = z
     type: z.literal("list_item"),
     kind: z.enum(["bullet", "number"]),
     level: z.number().int().min(0).max(8).default(0),
-    style: z.string().optional().describe("Defaults to the document's List Bullet / List Number styles"),
+    style: z.string().optional().describe("Paragraph style for the item; it stays a list item"),
+    continue_list: z
+      .string()
+      .optional()
+      .describe("Id of a list item anywhere in the document: join its list (numbering, bullets, indents)"),
     ...contentFields,
   })
   .strict()
@@ -132,8 +140,19 @@ export const ImageBlock = z
     source: ImageSource,
     width_pt: z.number().positive().optional(),
     alt_text: z.string(),
+    align: Align.optional(),
   })
   .strict();
+
+export const EquationBlock = z
+  .object({
+    type: z.literal("equation"),
+    latex: z.string().min(1).optional().describe("The equation in LaTeX, e.g. \\frac{a}{b} or \\sum_{i=1}^{n} x_i"),
+    omml: z.string().min(1).optional().describe("Or Office Math Markup (an m:oMath element), for anything LaTeX can't express"),
+    align: z.enum(["left", "center", "right"]).optional().describe("Defaults to center"),
+  })
+  .strict()
+  .refine((b) => (b.latex === undefined) !== (b.omml === undefined), "Give exactly one of latex or omml");
 
 export const PageBreakBlock = z.object({ type: z.literal("page_break") }).strict();
 
@@ -143,6 +162,7 @@ export const WriteBlock = z.discriminatedUnion("type", [
   ListItemBlock,
   TableBlock,
   ImageBlock,
+  EquationBlock,
   PageBreakBlock,
 ]);
 export type WriteBlock = z.infer<typeof WriteBlock>;
@@ -224,7 +244,37 @@ export const UpdateTableOp = z
   .strict()
   .refine((o) => (o.rows === undefined) !== (o.cells === undefined), "Give either rows or cells");
 
-export const Op = z.discriminatedUnion("op", [InsertOp, UpdateOp, UpdateTableOp, ReplaceOp, DeleteOp, FindReplaceOp]);
+const blocksSource = {
+  ids: z.array(z.string()).min(1).optional().describe("Blocks to take, in document order"),
+  from: z.string().optional().describe("Or a range: first block"),
+  to: z.string().optional().describe("Last block of the range"),
+};
+const destination = {
+  position: z.enum(["before", "after", "start", "end"]),
+  anchor: z.string().optional().describe("Block id; required for before/after"),
+  container: Container.optional().describe("For start/end; defaults to body"),
+};
+
+export const CopyOp = z
+  .object({ op: z.literal("copy"), ...blocksSource, ...destination })
+  .strict()
+  .describe("Copy blocks (tables keep borders, shading, widths and cell styles) to another place");
+
+export const MoveOp = z
+  .object({ op: z.literal("move"), ...blocksSource, ...destination, force })
+  .strict()
+  .describe("Move blocks, with all their formatting, to another place");
+
+export const Op = z.discriminatedUnion("op", [
+  InsertOp,
+  UpdateOp,
+  UpdateTableOp,
+  ReplaceOp,
+  DeleteOp,
+  FindReplaceOp,
+  CopyOp,
+  MoveOp,
+]);
 export type Op = z.infer<typeof Op>;
 
 export const DocId = z.string().describe("Document id from list_documents (optional when only one is connected)");
@@ -246,10 +296,16 @@ export const ReadDocumentInput = z.object({
   detail: z
     .enum(["outline", "text", "full"])
     .default("text")
-    .describe("outline: headings only; text: every block with style and text; full: adds inline formatting (slow)"),
+    .describe(
+      "outline: headings only; text: every block with style and text; full: adds inline formatting, indents and table cell formatting (slow)",
+    ),
   from: z.string().optional().describe("Start at this block id (inclusive)"),
   to: z.string().optional().describe("Stop at this block id (inclusive)"),
   limit: z.number().int().min(1).max(1000).default(200),
+  pages: z
+    .boolean()
+    .default(false)
+    .describe("Add the page each block starts on (Word desktop); useful with a page limit"),
 });
 export type ReadDocumentInput = z.infer<typeof ReadDocumentInput>;
 
@@ -263,14 +319,38 @@ interface ReadContent {
   runs?: Run[];
 }
 
-export type ReadBlock =
-  | ({ id: string; type: "heading"; level: number; style: string } & ReadContent)
-  | ({ id: string; type: "paragraph"; style: string; align?: Align } & ReadContent)
-  | ({ id: string; type: "list_item"; kind: "bullet" | "number"; level: number; style: string } & ReadContent)
-  | { id: string; type: "table"; style?: string; header_rows: number; rows: { text: string }[][] }
-  | { id: string; type: "image"; alt_text?: string; width_pt?: number }
-  | { id: string; type: "page_break" }
-  | { id: string; type: "opaque"; kind: string; summary: string };
+/** Paragraph formatting, in detail full (points; only what isn't the default). */
+export interface ReadParaFormat {
+  align?: Align;
+  indent_left?: number;
+  indent_first_line?: number;
+}
+
+export interface ReadCell {
+  text: string;
+  runs?: Run[];
+  fill?: string;
+  align?: Align;
+}
+
+/** Common to every block: the page it starts on, when read with pages: true. */
+interface ReadCommon {
+  id: string;
+  page?: number;
+}
+
+export type ReadBlock = ReadCommon &
+  (
+    | ({ type: "heading"; level: number; style: string } & ReadContent & ReadParaFormat)
+    | ({ type: "paragraph"; style: string } & ReadContent & ReadParaFormat)
+    | ({ type: "list_item"; kind: "bullet" | "number"; level: number; style: string; list_id?: number } & ReadContent &
+        ReadParaFormat)
+    | { type: "table"; style?: string; header_rows: number; rows: ReadCell[][] }
+    | { type: "image"; alt_text?: string; width_pt?: number; align?: Align }
+    | { type: "equation"; latex: string; align?: Align }
+    | { type: "page_break" }
+    | { type: "opaque"; kind: string; summary: string }
+  );
 
 export interface ReadResult {
   container: string;

@@ -18,6 +18,19 @@ describe("detectCapabilities", () => {
     const caps = detectCapabilities(
       supports({ WordApi: "1.9", WordApiDesktop: "1.2", PdfFile: "1.1", WordApiHiddenDocument: "1.5" }),
     );
-    expect(caps).toEqual({ api16: true, pages: true, pdf: true, hiddenDocument: true, insertFile: true });
+    expect(caps).toEqual({
+      api16: true,
+      pages: true,
+      pdf: true,
+      hiddenDocument: true,
+      insertFile: true,
+      fontReset: false,
+      activate: false,
+    });
+  });
+
+  it("Word with WordApiDesktop 1.4 can reset fonts and bring a document to the front", () => {
+    const caps = detectCapabilities(supports({ WordApi: "1.9", WordApiDesktop: "1.4" }));
+    expect(caps).toMatchObject({ fontReset: true, activate: true });
   });
 });

@@ -40,7 +40,9 @@ export class FakeHost implements DocumentHost {
   });
   revertImpl: (record: unknown, force: boolean) => Promise<RevertResult> = async () => ({ restored: [], removed: [] });
   metadata: Record<string, string> = {};
-  pdf = { base64: "JVBERi0=" };
+  pdf: { base64: string; pages?: number } = { base64: "JVBERi0=" };
+  /** Pages of blocks read() returns, in order (find pages through them). */
+  readPages: ReadResult[] = [];
 
   private log(method: string, args?: unknown) {
     this.calls.push({ method, args });
@@ -55,7 +57,8 @@ export class FakeHost implements DocumentHost {
   }
   async read(req: unknown): Promise<ReadResult> {
     this.log("read", req);
-    return { container: "body", detail: "text", blocks: [] };
+    const page = this.readPages[this.called("read") - 1];
+    return page ?? { container: "body", detail: "text", blocks: [] };
   }
   async listStyles() {
     this.log("listStyles");
@@ -69,9 +72,11 @@ export class FakeHost implements DocumentHost {
     this.log("revert", req);
     return this.revertImpl(req.record, req.force);
   }
+  /** Results of successive exportPdf calls; `pdf` once these run out. */
+  pdfQueue: Array<{ base64: string; pages?: number }> = [];
   async exportPdf() {
     this.log("exportPdf");
-    return this.pdf;
+    return this.pdfQueue.shift() ?? this.pdf;
   }
   async getMetadata() {
     this.log("getMetadata");
@@ -86,8 +91,8 @@ export class FakeHost implements DocumentHost {
     this.log("clearMetadata");
     this.metadata = {};
   }
-  async save() {
-    this.log("save");
+  async save(req?: { name?: string }) {
+    this.log("save", req);
   }
   async runScript(code: string) {
     this.log("runScript", code);
@@ -145,5 +150,8 @@ export class FakeWord implements WordApp {
   async open(absPath: string): Promise<void> {
     this.log.push(`open ${absPath}`);
     this.onOpen?.();
+  }
+  async saveAs(doc: { path: string; name: string }, dest: string): Promise<void> {
+    this.log.push(`saveAs ${doc.path || doc.name} -> ${dest}`);
   }
 }

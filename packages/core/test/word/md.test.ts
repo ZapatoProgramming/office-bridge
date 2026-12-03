@@ -52,3 +52,27 @@ describe("contentToRuns", () => {
     expect(contentToRuns({})).toEqual([]);
   });
 });
+
+describe("inline math in md", () => {
+  it("turns $…$ into an equation run", () => {
+    expect(parseInlineMd("Sea $p_i$ la probabilidad")).toEqual([
+      { text: "Sea " },
+      { text: "p_i", math: true },
+      { text: " la probabilidad" },
+    ]);
+  });
+
+  it("leaves prices and lone dollar signs alone", () => {
+    expect(parseInlineMd("Cuesta $5 y $10")).toEqual([{ text: "Cuesta $5 y $10" }]);
+    expect(parseInlineMd("de $ a $")).toEqual([{ text: "de $ a $" }]);
+  });
+
+  it("keeps two equations side by side apart, and markdown inside math as math", () => {
+    expect(parseInlineMd("$a$$b$")).toEqual([
+      { text: "a", math: true },
+      { text: "b", math: true },
+    ]);
+    // Word draws equations in its math font: bold around them doesn't apply.
+    expect(parseInlineMd("**$x*y$**")).toEqual([{ text: "x*y", math: true }]);
+  });
+});

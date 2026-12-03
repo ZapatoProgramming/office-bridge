@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCatalog } from "../src/commands/catalog.js";
-import { PartialFailure, type CommandContext, type FileAccess } from "../src/commands/types.js";
+import { PartialFailure, WithImages, type CommandContext, type FileAccess, type PageRenderer } from "../src/commands/types.js";
 import { BridgeError } from "../src/kernel/errors.js";
 import { DocumentRegistry } from "../src/kernel/registry.js";
 import { FakeHost, FakeMarker, FakeWord, hello, type CallLog } from "./fakes.js";
@@ -12,8 +12,23 @@ class FakeFiles implements FileAccess {
     this.reads.push(path);
     return "QUJD";
   }
+  existing = new Set<string>();
   async writeBase64(path: string, b64: string, opts: { overwrite: boolean }) {
     this.writes.push({ path, b64, overwrite: opts.overwrite });
+  }
+  async exists(path: string) {
+    return this.existing.has(path);
+  }
+}
+
+class FakeRenderer implements PageRenderer {
+  calls: Array<{ first: number; last: number; widthPx: number }> = [];
+  async render(_pdf: string, opts: { first: number; last: number; widthPx: number }) {
+    this.calls.push(opts);
+    const total = 3;
+    const images: string[] = [];
+    for (let p = opts.first; p <= Math.min(opts.last, total); p++) images.push(`PNG${p}`);
+    return { pages: total, images };
   }
 }
 
@@ -25,12 +40,14 @@ function setup(opts: { allowScripts?: boolean; newDocTimeoutMs?: number } = {}) 
   const calls: CallLog = [];
   const marker = new FakeMarker(calls);
   const word = new FakeWord(calls);
+  const renderer = new FakeRenderer();
   const logs: Array<{ event: string; data?: unknown }> = [];
   const ctx: CommandContext = {
     registry,
     files,
     marker,
     word,
+    renderer,
     config: { allowScripts: opts.allowScripts ?? true, newDocTimeoutMs: opts.newDocTimeoutMs ?? 50 },
     log: (event, data) => logs.push({ event, data }),
   };
@@ -40,7 +57,7 @@ function setup(opts: { allowScripts?: boolean; newDocTimeoutMs?: number } = {}) 
     if (!cmd) throw new Error(`no command ${name}`);
     return cmd.run(ctx, cmd.input.parse(input));
   };
-  return { registry, host, entry, files, marker, word, calls, logs, run, catalog };
+  return { registry, host, entry, files, marker, word, renderer, calls, logs, run, catalog };
 }
 
 async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
@@ -62,12 +79,14 @@ describe("catalog", () => {
         "apply_edits",
         "document_info",
         "export_pdf",
+        "find",
         "get_metadata",
         "list_documents",
         "list_styles",
         "new_document",
         "open_document",
         "read_document",
+        "render_pages",
         "run_officejs",
         "save_document",
         "set_metadata",
@@ -394,5 +413,145 @@ describe("list_documents and document_info", () => {
     );
     const res = (await run("list_documents", {})) as { documents: Array<{ id: string; cloud: boolean }> };
     expect(res.documents.map((d) => d.cloud)).toEqual([false, true]);
+  });
+});
+
+const pdfOf = (pages: number) => Buffer.from(`%PDF-1.7 ${"<< /Type /Page >> ".repeat(pages)}/Type /Pages`).toString("base64");
+
+describe("export_pdf checks the PDF is this document's", () => {
+  it("retries once when the PDF's page count isn't the document's", async () => {
+    const { host, files, run } = setup();
+    host.pdfQueue = [
+      { base64: pdfOf(5), pages: 2 },
+      { base64: pdfOf(2), pages: 2 },
+    ];
+    const res = (await run("export_pdf", { path: "/Users/me/a.pdf" })) as { pages: number };
+    expect(res.pages).toBe(2);
+    expect(host.called("exportPdf")).toBe(2);
+    expect(files.writes).toHaveLength(1);
+  });
+
+  it("refuses to write a PDF that keeps coming out with another document's pages", async () => {
+    const { host, files, run } = setup();
+    host.pdf = { base64: pdfOf(5), pages: 2 };
+    expect(await codeOf(run("export_pdf", { path: "/Users/me/a.pdf" }))).toBe("HOST_ERROR");
+    expect(files.writes).toEqual([]);
+  });
+
+  it("runs exports of different documents one at a time", async () => {
+    const { registry, run } = setup();
+    const order: string[] = [];
+    const slow = (name: string) => {
+      const h = new FakeHost();
+      h.exportPdf = async () => {
+        order.push(`${name}:start`);
+        await new Promise((r) => setTimeout(r, 20));
+        order.push(`${name}:end`);
+        return { base64: pdfOf(1), pages: 1 };
+      };
+      return registry.attach(hello({ sessionKey: name, url: `/Users/test/${name}.docx`, title: `${name}.docx` }), h);
+    };
+    const a = slow("a");
+    const b = slow("b");
+    await Promise.all([run("export_pdf", { doc: a.id }), run("export_pdf", { doc: b.id })]);
+    expect(order).toEqual(["a:start", "a:end", "b:start", "b:end"]);
+  });
+});
+
+describe("render_pages", () => {
+  it("returns the pages as PNG images", async () => {
+    const { host, renderer, run } = setup();
+    host.pdf = { base64: pdfOf(3), pages: 3 };
+    const res = (await run("render_pages", { from: 2 })) as WithImages;
+    expect(res).toBeInstanceOf(WithImages);
+    expect(res.payload).toMatchObject({ pages: 3, shown: [2, 3] });
+    expect(res.images.map((i) => i.base64)).toEqual(["PNG2", "PNG3"]);
+    expect(renderer.calls[0]).toMatchObject({ first: 2, last: 9, widthPx: 900 });
+  });
+
+  it("refuses more than 8 pages at once and pages past the end", async () => {
+    const { host, run } = setup();
+    host.pdf = { base64: pdfOf(3), pages: 3 };
+    expect(await codeOf(run("render_pages", { from: 1, to: 20 }))).toBe("INVALID_OP");
+    expect(await codeOf(run("render_pages", { from: 5 }))).toBe("INVALID_OP");
+  });
+});
+
+describe("find", () => {
+  const para = (id: string, text: string) => ({ id, type: "paragraph" as const, style: "Normal", text });
+
+  it("finds literal text in paragraphs and table cells, with ids and cells, without marking them read", async () => {
+    const { host, run } = setup();
+    host.readPages = [
+      {
+        container: "body",
+        detail: "text",
+        blocks: [
+          para("p1", "Ver la Tabla 3 y la tabla 4."),
+          { id: "t1", type: "table", style: "Table Grid", header_rows: 1, rows: [[{ text: "Nombre" }, { text: "Tabla 9" }]] },
+        ],
+      },
+    ];
+    const res = (await run("find", { pattern: "tabla" })) as { count: number; matches: Array<Record<string, unknown>> };
+    expect(res.count).toBe(3);
+    expect(res.matches.map((m) => [m.id, m.row, m.col, m.match])).toEqual([
+      ["p1", undefined, undefined, "Tabla"],
+      ["p1", undefined, undefined, "tabla"],
+      ["t1", 0, 1, "Tabla"],
+    ]);
+    expect(host.calls.find((c) => c.method === "read")!.args).toMatchObject({ mark_seen: false, detail: "text" });
+  });
+
+  it("takes regular expressions, case and whole words, and pages through the document", async () => {
+    const { host, run } = setup();
+    host.readPages = [
+      { container: "body", detail: "text", blocks: [para("p1", "Figura 1, Figura 12")], next: "p2" },
+      { container: "body", detail: "text", blocks: [para("p2", "figura 2; Configuración")] },
+    ];
+    const res = (await run("find", { pattern: "Figura \\d+", regex: true, match_case: true })) as { count: number };
+    expect(res.count).toBe(2);
+    expect(host.called("read")).toBe(2);
+    expect((host.calls.filter((c) => c.method === "read")[1]!.args as { from: string }).from).toBe("p2");
+
+    host.calls = [];
+    host.readPages = [{ container: "body", detail: "text", blocks: [para("p2", "figura 2; Configuración")] }];
+    const whole = (await run("find", { pattern: "figura", whole_word: true })) as { count: number };
+    expect(whole.count).toBe(1);
+  });
+
+  it("reports an invalid regular expression", async () => {
+    const { run } = setup();
+    expect(await codeOf(run("find", { pattern: "(", regex: true }))).toBe("INVALID_OP");
+  });
+});
+
+describe("save_document", () => {
+  it("passes a suggested name to Word's dialog", async () => {
+    const { host, run } = setup();
+    await run("save_document", { name: "Informe final.docx" });
+    expect(host.calls.find((c) => c.method === "save")!.args).toEqual({ name: "Informe final" });
+  });
+
+  it("saves as another file, refusing to replace one without overwrite", async () => {
+    const { host, files, calls, entry, run } = setup();
+    files.existing.add("/Users/me/Copia.docx");
+    expect(await codeOf(run("save_document", { path: "/Users/me/Copia.docx" }))).toBe("INVALID_OP");
+    host.infoValue = { ...host.infoValue, url: "/Users/me/Copia.docx", title: "Copia.docx" };
+    await run("save_document", { path: "/Users/me/Copia.docx", overwrite: true });
+    expect(calls).toContain("saveAs /Users/test/doc.docx -> /Users/me/Copia.docx");
+    expect(entry.hello.url).toBe("/Users/me/Copia.docx");
+  });
+
+  it("refuses relative and non-.docx paths", async () => {
+    const { run } = setup();
+    expect(await codeOf(run("save_document", { path: "Copia.docx" }))).toBe("INVALID_OP");
+    expect(await codeOf(run("save_document", { path: "/Users/me/Copia.pdf" }))).toBe("INVALID_OP");
+  });
+
+  it("saving to the document's own path is a plain save", async () => {
+    const { host, calls, run } = setup();
+    await run("save_document", { path: "/Users/test/doc.docx" });
+    expect(host.called("save")).toBe(1);
+    expect(calls.some((c) => c.startsWith("saveAs"))).toBe(false);
   });
 });

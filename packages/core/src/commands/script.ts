@@ -9,7 +9,8 @@ export const runOfficeJs = defineCommand({
     "Escape hatch: run Office.js code inside Word for something no other tool covers. The code is the body of " +
     "an async function receiving `context` (a Word.RequestContext) and `Word`; call `await context.sync()` " +
     "yourself and return a JSON-serializable value. It is logged, it can't be undone with undo_last_batch, and " +
-    "earlier batches stop being undoable. Prefer apply_edits whenever it can do the job.",
+    "earlier batches stop being undoable. What it changes counts as your edit (no STALE_BLOCK afterwards), but " +
+    "re-read the blocks before editing them with apply_edits. Prefer apply_edits whenever it can do the job.",
   input: z.object({
     doc: DocId.optional(),
     code: z.string().min(1).max(50_000),

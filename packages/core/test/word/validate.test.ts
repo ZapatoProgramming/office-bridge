@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Op, StyleInfo } from "../../src/hosts/word/model.js";
+import { Op, type StyleInfo } from "../../src/hosts/word/model.js";
 import { validateBatch } from "../../src/hosts/word/validate.js";
 
 const STYLES: StyleInfo[] = [
@@ -103,5 +103,40 @@ describe("validateBatch", () => {
   it("checks character styles inside update_table cells", () => {
     const op: Op = { op: "update_table", id: "t1", rows: [[{ runs: [{ text: "x", char_style: "Inexistente" }] }]] };
     expect(codeOf(() => validateBatch([op], STYLES))).toBe("STYLE_NOT_FOUND");
+  });
+});
+
+describe("validateBatch: equations, lists, copy and move", () => {
+  it("checks LaTeX before touching the document", () => {
+    expect(codeOf(() => validateBatch([{ op: "insert", position: "end", blocks: [{ type: "equation", latex: "\\frac{a}{b" }] }], STYLES))).toBe(
+      "INVALID_OP",
+    );
+    expect(codeOf(() => validateBatch([{ op: "update", id: "p1", md: "Sea $\\nope$" }], STYLES))).toBe("INVALID_OP");
+    expect(codeOf(() => validateBatch([{ op: "insert", position: "end", blocks: [{ type: "equation", latex: "E = mc^2" }] }], STYLES))).toBe(
+      undefined,
+    );
+  });
+
+  it("takes exactly one of latex or omml", () => {
+    const insert = (block: object) => Op.safeParse({ op: "insert", position: "end", blocks: [block] }).success;
+    expect(insert({ type: "equation", latex: "x", omml: "<m:oMath/>" })).toBe(false);
+    expect(insert({ type: "equation" })).toBe(false);
+    expect(insert({ type: "equation", latex: "x" })).toBe(true);
+  });
+
+  it("a styled list item stays valid", () => {
+    const ops: Op[] = [
+      { op: "insert", position: "end", blocks: [{ type: "list_item", kind: "bullet", level: 0, text: "a", style: "Nota", continue_list: "p3" }] },
+    ];
+    expect(codeOf(() => validateBatch(ops, STYLES))).toBe(undefined);
+  });
+
+  it("copy and move take ids or a range, and an anchor only for before/after", () => {
+    expect(codeOf(() => validateBatch([{ op: "copy", ids: ["t1"], position: "after", anchor: "p9" }], STYLES))).toBe(undefined);
+    expect(codeOf(() => validateBatch([{ op: "move", from: "p1", to: "p4", position: "end" }], STYLES))).toBe(undefined);
+    expect(codeOf(() => validateBatch([{ op: "copy", ids: ["t1"], from: "p1", to: "p2", position: "end" }], STYLES))).toBe("INVALID_OP");
+    expect(codeOf(() => validateBatch([{ op: "copy", ids: ["t1"], position: "after" }], STYLES))).toBe("INVALID_OP");
+    expect(codeOf(() => validateBatch([{ op: "copy", ids: ["t1"], position: "end", anchor: "p2" }], STYLES))).toBe("INVALID_OP");
+    expect(codeOf(() => validateBatch([{ op: "move", ids: ["p2"], position: "after", anchor: "p2" }], STYLES))).toBe("INVALID_OP");
   });
 });

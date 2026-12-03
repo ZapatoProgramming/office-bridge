@@ -18,7 +18,11 @@ export interface DocInfo {
   metadata_unsaved: boolean;
 }
 
-export type ReadRequest = Omit<ReadDocumentInput, "doc">;
+export type ReadRequest = Omit<ReadDocumentInput, "doc" | "pages"> & {
+  pages?: boolean;
+  /** false: don't count this read as the agent seeing the blocks (a search, not a read). Default true. */
+  mark_seen?: boolean;
+};
 
 export interface ApplyRequest {
   /** Image paths are already resolved to base64 by the daemon. */
@@ -27,9 +31,18 @@ export interface ApplyRequest {
   on_error: "rollback" | "stop";
 }
 
+export interface OpResult {
+  created: string[];
+  /** find_replace: how many matches. */
+  count?: number;
+  /** Paragraphs kept, emptied, so two tables don't merge into one. */
+  kept_empty?: string[];
+  note?: string;
+}
+
 export interface ApplyResult {
   /** One entry per applied op: ids of the blocks it created (and, for find_replace, how many matches). */
-  results: Array<{ created: string[]; count?: number }>;
+  results: OpResult[];
   /** Opaque undo record; only the same host can revert it. */
   record: unknown;
   applied: number;
@@ -54,12 +67,16 @@ export interface DocumentHost {
   listStyles(): Promise<StyleInfo[]>;
   apply(req: ApplyRequest): Promise<ApplyResult>;
   revert(req: { record: unknown; force: boolean }): Promise<RevertResult>;
-  /** Base64 PDF of the whole document; `pages` when the host can count them itself. */
+  /**
+   * Base64 PDF of the whole document; `pages` when the host can count them itself (a mismatch with the
+   * PDF means Word exported another document).
+   */
   exportPdf(): Promise<{ base64: string; pages?: number }>;
   getMetadata(): Promise<Record<string, string>>;
   setMetadata(key: string, value: string | null): Promise<void>;
   clearMetadata(): Promise<void>;
-  save(): Promise<void>;
+  /** Saves in place; `name` (no extension) only names a never-saved document. */
+  save(req?: { name?: string }): Promise<void>;
   runScript(code: string): Promise<unknown>;
   /** Opens a new window from an optional base .docx. */
   createDocument(req: { base64?: string; content: ContentMode }): Promise<void>;

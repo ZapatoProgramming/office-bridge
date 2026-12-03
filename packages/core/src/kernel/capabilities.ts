@@ -7,6 +7,8 @@ const WHAT: Record<keyof Capabilities, string> = {
   pdf: "PDF export (Word desktop for Mac or Windows)",
   hiddenDocument: "creating documents in a new window (Word desktop for Mac or Windows)",
   insertFile: "loading a base document (Word JavaScript API 1.5)",
+  fontReset: "resetting character formatting (Word desktop, WordApiDesktop 1.3)",
+  activate: "bringing a document's window to the front (Word desktop, WordApiDesktop 1.4)",
 };
 
 export function requireCapability(caps: Capabilities, cap: keyof Capabilities, platform: string): void {

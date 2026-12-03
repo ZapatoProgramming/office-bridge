@@ -13,6 +13,10 @@ export interface Capabilities {
   hiddenDocument: boolean;
   /** WordApi 1.5: document.insertFileFromBase64 with import options. */
   insertFile: boolean;
+  /** WordApiDesktop 1.3: font.reset(), so new paragraphs don't inherit the anchor's direct formatting. */
+  fontReset?: boolean;
+  /** WordApiDesktop 1.4: window.activate(), so a PDF export takes this document and not the front one. */
+  activate?: boolean;
 }
 
 export interface Hello {

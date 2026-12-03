@@ -7,7 +7,7 @@ interface Call {
 }
 
 /** A Runner that answers osascript by what the script does, and records every call. */
-function fakeRunner(answers: { running?: string; list?: string | Error; close?: string } = {}) {
+function fakeRunner(answers: { running?: string; list?: string | Error; close?: string; saveAs?: string } = {}) {
   const calls: Call[] = [];
   const run: Runner = async (cmd, args) => {
     calls.push({ cmd, args });
@@ -15,6 +15,7 @@ function fakeRunner(answers: { running?: string; list?: string | Error; close?: 
     if (cmd !== "osascript") return "";
     if (script.includes('application "Microsoft Word" is running')) return answers.running ?? "true";
     if (script.includes("saving no")) return answers.close ?? "closed";
+    if (script.includes("save as d")) return answers.saveAs ?? "saved";
     if (script.includes("full name of d")) {
       if (answers.list instanceof Error) throw answers.list;
       return answers.list ?? "";
@@ -153,5 +154,24 @@ describe("createWordApp", () => {
   it("other platforms: open throws UNSUPPORTED", async () => {
     const word = createWordApp({ platform: "linux", run: fakeRunner().run, realpath: identity });
     expect(await codeOf(word.open("/a/x.docx"))).toBe("UNSUPPORTED");
+  });
+
+  it("saveAs passes Word's own path for the document, then the destination", async () => {
+    const { run, calls } = fakeRunner({ list: "true\tInforme.docx\t/Users/me/Informe.docx\n" });
+    const word = createWordApp({ platform: "darwin", run, realpath: identity, exists: () => false });
+    await word.saveAs({ path: "/Users/me/Informe.docx", name: "Informe.docx" }, "/Users/me/Copia.docx");
+    const save = calls.find((c) => c.args.join("\n").includes("save as d"))!;
+    expect(save.args.slice(-3)).toEqual(["/Users/me/Informe.docx", "Informe.docx", "/Users/me/Copia.docx"]);
+  });
+
+  it("saveAs reports a document Word doesn't have open", async () => {
+    const { run } = fakeRunner({ saveAs: "missing" });
+    const word = createWordApp({ platform: "darwin", run, realpath: identity, exists: () => false });
+    expect(await codeOf(word.saveAs({ path: "", name: "Documento1" }, "/Users/me/x.docx"))).toBe("HOST_ERROR");
+  });
+
+  it("saveAs is unsupported outside macOS", async () => {
+    const word = createWordApp({ platform: "win32", run: fakeRunner().run, realpath: identity });
+    expect(await codeOf(word.saveAs({ path: "C:\\x.docx", name: "x.docx" }, "C:\\y.docx"))).toBe("UNSUPPORTED");
   });
 });

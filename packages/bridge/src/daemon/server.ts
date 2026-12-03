@@ -12,6 +12,7 @@ import type { Logger } from "../logger.js";
 import { bearerMatches, isAllowedHost, isAllowedOrigin } from "../security.js";
 import { createAddinGateway } from "./addin-gateway.js";
 import { createMcpHandler } from "./mcp.js";
+import { createPageRenderer } from "./page-renderer.js";
 
 export interface DaemonOptions {
   port: number;
@@ -25,6 +26,11 @@ export interface DaemonOptions {
   version: string;
   /** Add-in id from setup; written into the auto-open marker. Empty before setup. */
   addinId: string;
+  /**
+   * Version of the add-in manifest setup installed in Word. The auto-open marker must name it:
+   * Word doesn't open the panel for a reference to another version. Defaults to `version`.
+   */
+  addinVersion?: string | undefined;
 }
 
 export interface RunningDaemon {
@@ -55,8 +61,9 @@ export async function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     ctx: {
       registry,
       files: new NodeFileAccess(),
-      marker: new NodeAutoOpenMarker({ addinId: opts.addinId, version: opts.version }),
+      marker: new NodeAutoOpenMarker({ addinId: opts.addinId, version: opts.addinVersion ?? opts.version }),
       word: createWordApp(),
+      renderer: createPageRenderer(),
       config: opts.config,
       log: (e, d) => opts.logger.info(e, d),
     },

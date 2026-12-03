@@ -43,3 +43,12 @@ describe("renderManifest", () => {
     expect(() => renderManifest(TEMPLATE, { port: 1, addinId: "nope", version: "0.1.0" })).toThrow();
   });
 });
+
+describe("manifestVersion", () => {
+  it("reads the installed manifest's version in Office's four-part form", async () => {
+    const { manifestVersion } = await import("../src/cli/manifest.js");
+    expect(manifestVersion("<OfficeApp><Id>x</Id><Version>0.1.0.0</Version></OfficeApp>")).toBe("0.1.0.0");
+    expect(manifestVersion("<Version> 1.2 </Version>")).toBe("1.2.0.0");
+    expect(manifestVersion("<OfficeApp/>")).toBeUndefined();
+  });
+});

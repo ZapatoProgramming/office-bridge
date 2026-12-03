@@ -5,6 +5,7 @@ import { bridgePaths, ensureHome, loadConfig, readOrCreateToken } from "../confi
 import { startDaemon } from "../daemon/server.js";
 import { createLogger } from "../logger.js";
 import { ensureCertificates, loadTls, trustedFetch } from "../tls.js";
+import { manifestVersion } from "./manifest.js";
 import { ADDIN_STATIC_DIR, CLI_ENTRY, VERSION } from "./paths.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -26,14 +27,28 @@ export async function health(port: number, timeoutMs = 1500): Promise<Health | u
   }
 }
 
+/** Compares two x.y.z versions: negative when a < b. Pre-release tags are ignored. */
+export function compareVersions(a: string, b: string): number {
+  const parts = (v: string) => v.split("-")[0]!.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pa = parts(a);
+  const pb = parts(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
 /**
- * Starts the daemon in the background unless it already answers. A daemon from another version
- * (an updated plugin, or the CLI next to it) is restarted, so agents and the panel get this build.
+ * Starts the daemon in the background unless it already answers. An older daemon (from before a
+ * plugin update) is restarted, so agents and the panel get this build. A newer one is kept: an agent
+ * still running an older plugin must not take every other session down to its version (they would
+ * replace each other's daemon back and forth, and each restart loses every agent's session).
  */
 export async function ensureDaemon(): Promise<void> {
   const { port } = loadConfig();
   const running = await health(port);
-  if (running?.version === VERSION) return;
+  if (running && compareVersions(running.version, VERSION) >= 0) return;
   if (running) await stopDaemon();
 
   ensureHome();
@@ -90,6 +105,7 @@ export async function runDaemon(): Promise<void> {
     logger,
     version: VERSION,
     addinId: config.addinId,
+    addinVersion: installedAddinVersion(paths.manifest),
   });
   writeFileSync(paths.lock, String(process.pid));
 
@@ -99,4 +115,13 @@ export async function runDaemon(): Promise<void> {
   await daemon.closed;
   if (existsSync(paths.lock) && readFileSync(paths.lock, "utf8") === String(process.pid)) rmSync(paths.lock);
   process.exit(0);
+}
+
+/** The add-in version setup installed in Word (its manifest), which may be older than this build. */
+function installedAddinVersion(manifestPath: string): string | undefined {
+  try {
+    return manifestVersion(readFileSync(manifestPath, "utf8"));
+  } catch {
+    return undefined;
+  }
 }

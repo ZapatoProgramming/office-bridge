@@ -23,3 +23,12 @@ export function renderManifest(template: string, v: ManifestValues): string {
   };
   return template.replace(/\{\{(\w+)\}\}/g, (m, key: string) => values[key] ?? m);
 }
+
+/**
+ * The version in an add-in manifest's <Version>, or undefined. Documents marked to open with the
+ * panel must name the version Word has installed: Word ignores a reference to any other one.
+ */
+export function manifestVersion(xml: string): string | undefined {
+  const m = /<Version>\s*([0-9]+(?:\.[0-9]+){0,3})\s*<\/Version>/.exec(xml);
+  return m ? officeVersion(m[1]!) : undefined;
+}

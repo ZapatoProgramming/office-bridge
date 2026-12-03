@@ -12,6 +12,7 @@ export * from "./kernel/base64.js";
 
 export * from "./hosts/word/model.js";
 export * from "./hosts/word/md.js";
+export * from "./hosts/word/math.js";
 export * from "./hosts/word/validate.js";
 
 export * from "./commands/types.js";

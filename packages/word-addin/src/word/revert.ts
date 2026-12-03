@@ -144,6 +144,9 @@ async function insertAt(
 ): Promise<Word.Range> {
   if ("alias" in placement) {
     const ref = await tryResolve(ctx, state, placement.alias);
+    if (ref?.kind === "p" && placement.where === "After" && (await tableFollows(ctx, ref.para))) {
+      return insertBetween(ctx, state, ref.para, item.snapshot.ooxml);
+    }
     if (ref) {
       // After the last paragraph, Word gives the neighbor a new id: keep its alias on it, before
       // the restored blocks get theirs.
@@ -159,4 +162,39 @@ async function insertAt(
   }
   const body = await resolveContainer(ctx, placement.container);
   return body.insertOoxml(item.snapshot.ooxml, "Start");
+}
+
+async function tableFollows(ctx: Word.RequestContext, para: Word.Paragraph): Promise<boolean> {
+  const next = para.getNextOrNullObject();
+  next.load("tableNestingLevel");
+  await ctx.sync();
+  return !next.isNullObject && next.tableNestingLevel > 0;
+}
+
+/**
+ * Right after a paragraph that a table follows: inserting "after" it would land in the table's first
+ * cell. The blocks go in before an empty holder paragraph placed there instead, and the holder goes
+ * (unless what was restored ends with a table, which it then keeps apart from the next one). Word
+ * for Mac points the holder's proxy at the first inserted paragraph, so it is reached by id.
+ */
+async function insertBetween(
+  ctx: Word.RequestContext,
+  state: WordState,
+  para: Word.Paragraph,
+  ooxml: string,
+): Promise<Word.Range> {
+  const settle = await watchIds(ctx, state, [{ para }]);
+  const placed = para.insertParagraph("", "After");
+  placed.load("uniqueLocalId");
+  await ctx.sync();
+  await settle();
+  const holderId = placed.uniqueLocalId;
+  const inserted = ctx.document.getParagraphByUniqueLocalId(holderId).getRange("Whole").insertOoxml(ooxml, "Before");
+  const holder = ctx.document.getParagraphByUniqueLocalId(holderId);
+  const prev = holder.getPreviousOrNullObject();
+  prev.load("tableNestingLevel");
+  await ctx.sync();
+  if (prev.isNullObject || prev.tableNestingLevel === 0) holder.delete();
+  else holder.styleBuiltIn = Word.BuiltInStyleName.normal;
+  return inserted;
 }

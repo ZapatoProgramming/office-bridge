@@ -61,7 +61,7 @@ export function markPackage(
     (name) => /^word\/webextensions\/webextension\d+\.xml$/.test(name) && referenceId(edit.text(name)) === addinId,
   );
   const webext = ours ?? edit.freeName("word/webextensions/webextension", ".xml");
-  if (ours) edit.set(ours, withAutoShow(edit.text(ours)));
+  if (ours) edit.set(ours, withVersion(withAutoShow(edit.text(ours)), officeVersion(opts.version)));
   else edit.set(webext, newWebExtension(opts));
   edit.override(`/${webext}`, CT_WEBEXT);
 
@@ -236,6 +236,16 @@ function newWebExtension(opts: MarkerOptions): string {
     `<we:alternateReferences/><we:properties>${AUTO_SHOW_PROPERTY}</we:properties><we:bindings/>` +
     `<we:snapshot xmlns:r="${NS_R}"/></we:webextension>`
   );
+}
+
+/** Word opens the panel only for a reference to the add-in version it has installed. */
+function withVersion(xml: string, version: string): string {
+  const tag = /<we:reference\b[^>]*>/.exec(xml)?.[0];
+  if (!tag || attr(tag, "version") === version) return xml;
+  const fixed = attr(tag, "version") !== undefined
+    ? tag.replace(/\sversion="[^"]*"/, ` version="${version}"`)
+    : tag.replace("<we:reference", `<we:reference version="${version}"`);
+  return xml.replace(tag, fixed);
 }
 
 function withAutoShow(xml: string): string {

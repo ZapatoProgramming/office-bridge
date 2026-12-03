@@ -99,3 +99,81 @@ describe("relayMessages", () => {
     expect(errors).toEqual([1, 2]);
   });
 });
+
+describe("relayMessages reconnects when the daemon loses the session", () => {
+  const initResult = (id: number | string): JSONRPCMessage => ({
+    jsonrpc: "2.0",
+    id,
+    result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "s", version: "1" } },
+  });
+
+  /** A daemon that answers initialize by itself. */
+  class AutoDaemon extends FakeDaemon {
+    override async send(msg: JSONRPCMessage): Promise<void> {
+      await super.send(msg);
+      if ("method" in msg && msg.method === "initialize" && "id" in msg) queueMicrotask(() => this.answer(initResult(msg.id)));
+    }
+  }
+
+  async function started() {
+    const agent = new FakeAgent();
+    const first = new FakeDaemon();
+    const second = new AutoDaemon();
+    let reconnects = 0;
+    relayMessages(agent, first, () => {}, {
+      reconnect: async () => {
+        reconnects++;
+        return second;
+      },
+    });
+    agent.say(init(1));
+    await flush();
+    first.answer(initResult(1));
+    agent.say(initialized);
+    await flush();
+    return { agent, first, second, reconnects: () => reconnects };
+  }
+
+  it("replays initialize on a new connection and sends the call again, hiding the reinit from the agent", async () => {
+    const { agent, first, second, reconnects } = await started();
+    first.fail = true;
+    agent.say(call(2));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(reconnects()).toBe(1);
+    expect(second.sent.map(methodOf)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+    expect(second.protocolVersion).toBe("2025-06-18");
+    expect(agent.received.map(methodOf)).toEqual(["response 1"]);
+    second.answer({ jsonrpc: "2.0", id: 2, result: { content: [] } });
+    await flush();
+    expect(agent.received.map(methodOf)).toEqual(["response 1", "response 2"]);
+  });
+
+  it("answers calls left running on the lost session with an error instead of leaving them hanging", async () => {
+    const { agent, first } = await started();
+    agent.say(call(2));
+    await flush();
+    first.fail = true;
+    agent.say(call(3));
+    for (let i = 0; i < 5; i++) await flush();
+    const errors = agent.received.filter((m) => "error" in m).map((m) => ("id" in m ? m.id : null));
+    expect(errors).toEqual([2]);
+  });
+
+  it("reports the error when reconnecting doesn't work", async () => {
+    const agent = new FakeAgent();
+    const first = new FakeDaemon();
+    relayMessages(agent, first, () => {}, {
+      reconnect: async () => {
+        throw new Error("no daemon");
+      },
+    });
+    agent.say(init(1));
+    await flush();
+    first.answer(initResult(1));
+    await flush();
+    first.fail = true;
+    agent.say(call(2));
+    for (let i = 0; i < 5; i++) await flush();
+    expect(agent.received.filter((m) => "error" in m).map((m) => ("id" in m ? m.id : null))).toEqual([2]);
+  });
+});

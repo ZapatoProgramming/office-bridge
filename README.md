@@ -8,9 +8,10 @@ the document. It doesn't create temporary files or scripts, or unzip the `.docx`
 agent ──MCP──▶ office-bridge (local daemon) ──▶ Word panel (Office.js) ──▶ your document
 ```
 
-The agent can read the document, write and format it, edit tables, undo its own changes in one
-step, start a document from another one as a template, and count pages or export a PDF. It won't
-overwrite text you're typing.
+The agent can read the document, write and format it, edit tables, write equations, copy or move
+tables and sections with their formatting, search the text, undo its own changes in one step, start
+a document from another one as a template, count pages, look at the pages as you would, export a PDF
+and save under another name. It won't overwrite text you're typing.
 
 ## Requirements
 
@@ -154,6 +155,8 @@ in plain words:
 
 - "Read this document and tighten section 3; keep it under 10 pages."
 - "Start a new document from `~/Documents/template.docx`, keeping only its headings."
+- "Move table 4 to the appendix and add the variance formula after it."
+- "Check that no table is split across two pages."
 - "Undo your last change."
 
 The agent asks you once what writing style the document should have, and saves it in the document.
@@ -184,6 +187,9 @@ installed from source.
   documents could open with the panel, run `setup` again and restart Word.
 - **The agent can't start the server.** It needs `node` on the PATH it was launched with. If you use
   nvm, start the agent from a terminal, or use the full path that `which node` prints.
+- **A PDF comes out with another document's content.** Word renders the window in front. Office
+  Bridge brings the document's window forward and checks the page count, and refuses to write a PDF
+  that doesn't match; if it keeps happening, close the other documents and try again.
 - **Logs** are in `~/.office-bridge/logs/`.
 - **Codex still asks for approvals.** Run `codex-approval status` from the relevant project, then
   restart Codex after any mode change. The output explains managed restrictions and tool-specific

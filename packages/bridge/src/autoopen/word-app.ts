@@ -13,6 +13,16 @@ const defaultRunner: Runner = async (cmd, args, timeoutMs) =>
 
 const OSASCRIPT_TIMEOUT_MS = 10_000;
 const OPEN_TIMEOUT_MS = 30_000;
+/** Long enough for the user to answer Word's "grant access" prompt. */
+const SAVE_AS_TIMEOUT_MS = 120_000;
+
+/** The useful part of a failed osascript: its error line, not the command and script. */
+function scriptError(e: unknown): string {
+  const err = e as { stderr?: string; killed?: boolean; signal?: string; message?: string };
+  if (err.killed || err.signal === "SIGTERM") return "it took too long";
+  const line = (err.stderr ?? "").trim().split("\n").pop();
+  return line || "it failed";
+}
 
 /** Asked outside any `tell`: telling Word would launch it, and could trigger macOS's permission prompt. */
 const IS_RUNNING = 'application "Microsoft Word" is running';
@@ -54,6 +64,31 @@ const CLOSE = `on run argv
           end if
           return "unsaved"
         end if
+      end if
+    end repeat
+  end tell
+  return "missing"
+end run`;
+
+/**
+ * Save As: argv[1] is the document's POSIX path as Word lists it ("" for a never-saved document,
+ * then matched by argv[2], its name); argv[3] is the destination. Saves as .docx.
+ */
+const SAVE_AS = `on run argv
+  set src to item 1 of argv
+  set nm to item 2 of argv
+  set dest to (POSIX file (item 3 of argv)) as string
+  tell application "Microsoft Word"
+    repeat with i from 1 to (count of documents)
+      set d to document i
+      set fn to full name of d
+      set p to ""
+      try
+        set p to POSIX path of fn
+      end try
+      if (src is not "" and p is src) or (src is "" and (name of d) is nm) then
+        save as d file name dest file format format document
+        return "saved"
       end if
     end repeat
   end tell
@@ -145,6 +180,22 @@ export function createWordApp(opts: WordAppOptions = {}): WordApp {
       async open(absPath) {
         await run("open", ["-a", "Microsoft Word", absPath], OPEN_TIMEOUT_MS);
       },
+      async saveAs(doc, dest) {
+        // Word lists the path its own way (symlinks, Unicode forms): find it by canonical path.
+        const src = doc.path ? ((await findOpen(await canonical(doc.path)))?.path ?? doc.path) : "";
+        let out: string;
+        try {
+          out = (await run("osascript", osascriptArgs(SAVE_AS, [src, doc.name, dest]), SAVE_AS_TIMEOUT_MS)).trim();
+        } catch (e) {
+          // Word is sandboxed: for a folder it hasn't been given, macOS asks the user to grant access.
+          throw new BridgeError("HOST_ERROR", `Word didn't save ${paths.basename(dest)}: ${scriptError(e)}`, {
+            hint: "Word may be asking the user to grant access to that folder: ask them to look at Word, then check whether the file was saved.",
+          });
+        }
+        if (out !== "saved") {
+          throw new BridgeError("HOST_ERROR", `Word didn't find ${doc.name || doc.path} among its open documents.`);
+        }
+      },
     };
   }
 
@@ -164,6 +215,11 @@ export function createWordApp(opts: WordAppOptions = {}): WordApp {
     async open(absPath) {
       if (platform !== "win32") throw unsupported();
       await run("rundll32", ["url.dll,FileProtocolHandler", absPath], OPEN_TIMEOUT_MS);
+    },
+    async saveAs() {
+      throw new BridgeError("UNSUPPORTED", "Saving under another name is only available on macOS for now.", {
+        hint: "Without path, save_document saves in place (and shows Word's dialog for a new document).",
+      });
     },
   };
 }

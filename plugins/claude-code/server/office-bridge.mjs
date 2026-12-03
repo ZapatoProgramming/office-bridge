@@ -4,9 +4,9 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, constants, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { X509Certificate, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { createServer } from "node:https";
-import { access, copyFile, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { createRequire as createRequire$1 } from "module";
 import { ServerResponse } from "node:http";
@@ -389,7 +389,9 @@ const WHAT = {
 	pages: "page counting (Word desktop for Mac or Windows, recent Microsoft 365 build)",
 	pdf: "PDF export (Word desktop for Mac or Windows)",
 	hiddenDocument: "creating documents in a new window (Word desktop for Mac or Windows)",
-	insertFile: "loading a base document (Word JavaScript API 1.5)"
+	insertFile: "loading a base document (Word JavaScript API 1.5)",
+	fontReset: "resetting character formatting (Word desktop, WordApiDesktop 1.3)",
+	activate: "bringing a document's window to the front (Word desktop, WordApiDesktop 1.4)"
 };
 function requireCapability(caps, cap, platform) {
 	if (!caps[cap]) throw new BridgeError("UNSUPPORTED", `This Word (${platform}) does not support ${WHAT[cap]}.`);
@@ -530,7 +532,7 @@ function createRemoteHost(peer) {
 			value
 		}),
 		clearMetadata: () => call("clearMetadata"),
-		save: () => call("save"),
+		save: (req) => call("save", req ?? {}),
 		runScript: (code) => call("runScript", { code }),
 		createDocument: (req) => call("createDocument", req),
 		loadBase: (req) => call("loadBase", req)
@@ -670,7 +672,7 @@ function mergeDefs(...defs) {
 	}
 	return Object.defineProperties({}, mergedDescriptors);
 }
-function esc(str) {
+function esc$1(str) {
 	return JSON.stringify(str);
 }
 function slugify(input) {
@@ -2687,7 +2689,7 @@ const $ZodObjectJIT = /*@__PURE__*/ $constructor("$ZodObjectJIT", (inst, def) =>
 		for (const key of normalized.allKeys) {
 			if (key === "__proto__") continue;
 			const id = ids[key];
-			const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
+			const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc$1(key);
 			const isPresent = `${k} in input`;
 			const schema = shape[key];
 			const optin = schema?._zod?.optin;
@@ -6457,12 +6459,13 @@ const Run = object$2({
 	font: string().optional(),
 	size: number$1().positive().max(400).optional().describe("Font size in points"),
 	char_style: string().optional().describe("Character style name"),
-	link: string().optional().describe("Hyperlink URL")
+	link: string().optional().describe("Hyperlink URL"),
+	math: boolean().optional().describe("The text is a LaTeX equation shown inline, e.g. { text: \"p_i\", math: true }")
 }).strict();
 const contentFields = {
 	text: string().optional().describe("Plain text"),
 	runs: array(Run).optional().describe("Text with inline formatting (canonical form)"),
-	md: string().optional().describe("Shorthand: **bold**, *italic*, `code`, [text](url); backslash escapes a marker")
+	md: string().optional().describe("Shorthand: **bold**, *italic*, `code`, [text](url), $inline LaTeX math$; backslash escapes a marker")
 };
 function contentCount(c) {
 	return (c.text !== void 0 ? 1 : 0) + (c.runs !== void 0 ? 1 : 0) + (c.md !== void 0 ? 1 : 0);
@@ -6493,7 +6496,8 @@ const ListItemBlock = object$2({
 	type: literal("list_item"),
 	kind: _enum(["bullet", "number"]),
 	level: number$1().int().min(0).max(8).default(0),
-	style: string().optional().describe("Defaults to the document's List Bullet / List Number styles"),
+	style: string().optional().describe("Paragraph style for the item; it stays a list item"),
+	continue_list: string().optional().describe("Id of a list item anywhere in the document: join its list (numbering, bullets, indents)"),
 	...contentFields
 }).strict().refine(exactlyOne, EXACTLY_ONE_MSG);
 const cellFields = {
@@ -6524,8 +6528,19 @@ const WriteBlock = discriminatedUnion("type", [
 		type: literal("image"),
 		source: ImageSource,
 		width_pt: number$1().positive().optional(),
-		alt_text: string()
+		alt_text: string(),
+		align: Align.optional()
 	}).strict(),
+	object$2({
+		type: literal("equation"),
+		latex: string().min(1).optional().describe("The equation in LaTeX, e.g. \\frac{a}{b} or \\sum_{i=1}^{n} x_i"),
+		omml: string().min(1).optional().describe("Or Office Math Markup (an m:oMath element), for anything LaTeX can't express"),
+		align: _enum([
+			"left",
+			"center",
+			"right"
+		]).optional().describe("Defaults to center")
+	}).strict().refine((b) => b.latex === void 0 !== (b.omml === void 0), "Give exactly one of latex or omml"),
 	object$2({ type: literal("page_break") }).strict()
 ]);
 const force = boolean().optional().describe("Overwrite even if the user edited the block since your last read");
@@ -6575,20 +6590,47 @@ const FindReplaceOp = object$2({
 	whole_word: boolean().optional(),
 	force
 }).strict();
+const UpdateTableOp = object$2({
+	op: literal("update_table"),
+	id: string().describe("Table id (t<n>)"),
+	rows: array(array(Cell).min(1)).min(1).optional().describe("The whole table, as read_document returns it. Rows and columns are added or removed at the end to match. A cell with the same text, or with no text/runs/md, keeps its content and formatting"),
+	cells: array(CellEdit).min(1).optional().describe("Only these cells, by row and col"),
+	header_rows: number$1().int().min(0).optional(),
+	force
+}).strict().refine((o) => o.rows === void 0 !== (o.cells === void 0), "Give either rows or cells");
+const blocksSource = {
+	ids: array(string()).min(1).optional().describe("Blocks to take, in document order"),
+	from: string().optional().describe("Or a range: first block"),
+	to: string().optional().describe("Last block of the range")
+};
+const destination = {
+	position: _enum([
+		"before",
+		"after",
+		"start",
+		"end"
+	]),
+	anchor: string().optional().describe("Block id; required for before/after"),
+	container: Container.optional().describe("For start/end; defaults to body")
+};
 const Op = discriminatedUnion("op", [
 	InsertOp,
 	UpdateOp,
-	object$2({
-		op: literal("update_table"),
-		id: string().describe("Table id (t<n>)"),
-		rows: array(array(Cell).min(1)).min(1).optional().describe("The whole table, as read_document returns it. Rows and columns are added or removed at the end to match. A cell with the same text, or with no text/runs/md, keeps its content and formatting"),
-		cells: array(CellEdit).min(1).optional().describe("Only these cells, by row and col"),
-		header_rows: number$1().int().min(0).optional(),
-		force
-	}).strict().refine((o) => o.rows === void 0 !== (o.cells === void 0), "Give either rows or cells"),
+	UpdateTableOp,
 	ReplaceOp,
 	DeleteOp,
-	FindReplaceOp
+	FindReplaceOp,
+	object$2({
+		op: literal("copy"),
+		...blocksSource,
+		...destination
+	}).strict().describe("Copy blocks (tables keep borders, shading, widths and cell styles) to another place"),
+	object$2({
+		op: literal("move"),
+		...blocksSource,
+		...destination,
+		force
+	}).strict().describe("Move blocks, with all their formatting, to another place")
 ]);
 const DocId = string().describe("Document id from list_documents (optional when only one is connected)");
 const ApplyEditsInput = object$2({
@@ -6604,10 +6646,11 @@ const ReadDocumentInput = object$2({
 		"outline",
 		"text",
 		"full"
-	]).default("text").describe("outline: headings only; text: every block with style and text; full: adds inline formatting (slow)"),
+	]).default("text").describe("outline: headings only; text: every block with style and text; full: adds inline formatting, indents and table cell formatting (slow)"),
 	from: string().optional().describe("Start at this block id (inclusive)"),
 	to: string().optional().describe("Stop at this block id (inclusive)"),
-	limit: number$1().int().min(1).max(1e3).default(200)
+	limit: number$1().int().min(1).max(1e3).default(200),
+	pages: boolean().default(false).describe("Add the page each block starts on (Word desktop); useful with a page limit")
 });
 const ContentMode = _enum([
 	"keep",
@@ -6619,6 +6662,1193 @@ const ContentMode = _enum([
 * local style names (so "Heading1" works in a Spanish Word where the local name is "Título 1").
 */
 const BUILT_IN_STYLE_RE = /^(Normal|Heading[1-9]|Toc[1-9]|Title|Subtitle|Quote|IntenseQuote|Caption|Header|Footer|FootnoteText|EndnoteText|NoSpacing|ListParagraph|Strong|Emphasis|SubtleEmphasis|IntenseEmphasis|SubtleReference|IntenseReference|BookTitle|Hyperlink|Bibliography|TocHeading|TableGrid|TableGridLight|PlainTable[1-5]|(GridTable|ListTable)[1-7](Light|Dark|Colorful)?(_Accent[1-6])?)$/;
+// packages/core/dist/hosts/word/md.js
+const CODE_FONT = "Consolas";
+/**
+* Minimal inline Markdown → runs. Supports **bold**, *italic*, `code`, [text](url), $math$ (LaTeX, as an
+* inline equation) and backslash escapes. Anything that doesn't form a closed construct stays literal,
+* so no character is ever dropped. Math follows pandoc's rule so prices stay text: the opening $ needs
+* a non-space after it, the closing one a non-space before it and no digit after it ($5 and $10).
+*/
+function parseInlineMd(md) {
+	const out = [];
+	parseRange(md, 0, md.length, {}, out);
+	return mergeRuns(out);
+}
+function contentToRuns(c) {
+	if (c.runs !== void 0) return c.runs;
+	if (c.md !== void 0) return parseInlineMd(c.md);
+	if (c.text !== void 0) return c.text === "" ? [] : [{ text: c.text }];
+	return [];
+}
+function parseRange(s, start, end, fmt, out) {
+	let buf = "";
+	const flush = () => {
+		if (buf) out.push({
+			text: buf,
+			...fmt
+		});
+		buf = "";
+	};
+	let i = start;
+	while (i < end) {
+		const c = s[i];
+		if (c === "\\" && i + 1 < end) {
+			buf += s[i + 1];
+			i += 2;
+			continue;
+		}
+		if (c === "$") {
+			const close = mathClose(s, i, end);
+			if (close !== -1) {
+				flush();
+				out.push({
+					text: s.slice(i + 1, close),
+					math: true
+				});
+				i = close + 1;
+				continue;
+			}
+			buf += c;
+			i += 1;
+			continue;
+		}
+		if (c === "`") {
+			const close = indexOfUnescaped(s, "`", i + 1, end);
+			if (close !== -1) {
+				flush();
+				if (close > i + 1) out.push({
+					text: s.slice(i + 1, close),
+					...fmt,
+					font: CODE_FONT
+				});
+				i = close + 1;
+				continue;
+			}
+			buf += c;
+			i += 1;
+			continue;
+		}
+		if (s.startsWith("**", i) && i + 1 < end) {
+			const close = findClose(s, "**", i + 2, end);
+			if (close !== -1) {
+				flush();
+				parseRange(s, i + 2, close, {
+					...fmt,
+					bold: true
+				}, out);
+				i = close + 2;
+				continue;
+			}
+			buf += "**";
+			i += 2;
+			continue;
+		}
+		if (c === "*") {
+			const close = findClose(s, "*", i + 1, end);
+			if (close !== -1 && close > i + 1) {
+				flush();
+				parseRange(s, i + 1, close, {
+					...fmt,
+					italic: true
+				}, out);
+				i = close + 1;
+				continue;
+			}
+			buf += c;
+			i += 1;
+			continue;
+		}
+		if (c === "[") {
+			const link = matchLink(s, i, end);
+			if (link) {
+				flush();
+				parseRange(s, i + 1, link.textEnd, {
+					...fmt,
+					link: link.url
+				}, out);
+				i = link.end;
+				continue;
+			}
+		}
+		buf += c;
+		i += 1;
+	}
+	flush();
+}
+/** Finds the closing marker, skipping escapes, code spans and (for "*") nested bold spans. */
+function findClose(s, marker, from, end) {
+	let j = from;
+	while (j < end) {
+		const c = s[j];
+		if (c === "\\") {
+			j += 2;
+			continue;
+		}
+		if (c === "`") {
+			const close = indexOfUnescaped(s, "`", j + 1, end);
+			j = close === -1 ? j + 1 : close + 1;
+			continue;
+		}
+		if (c === "$") {
+			const close = mathClose(s, j, end);
+			j = close === -1 ? j + 1 : close + 1;
+			continue;
+		}
+		if (marker === "**") {
+			if (s.startsWith("**", j) && j + 1 < end) return j;
+			j += 1;
+			continue;
+		}
+		if (s.startsWith("**", j) && j + 1 < end) {
+			const inner = findClose(s, "**", j + 2, end);
+			j = inner === -1 ? j + 2 : inner + 2;
+			continue;
+		}
+		if (c === "*") return j;
+		j += 1;
+	}
+	return -1;
+}
+/** Index of the $ closing an inline equation opened at `at`, or -1 when it isn't one. */
+function mathClose(s, at, end) {
+	const first = s[at + 1];
+	if (first === void 0 || at + 1 >= end || /\s/.test(first) || first === "$") return -1;
+	for (let j = at + 1; j < end; j++) {
+		if (s[j] === "\\") {
+			j++;
+			continue;
+		}
+		if (s[j] === "$") {
+			if (/\s/.test(s[j - 1]) || /[0-9]/.test(s[j + 1] ?? "")) continue;
+			return j;
+		}
+	}
+	return -1;
+}
+function indexOfUnescaped(s, ch, from, end) {
+	for (let j = from; j < end; j++) {
+		if (s[j] === "\\") {
+			j++;
+			continue;
+		}
+		if (s[j] === ch) return j;
+	}
+	return -1;
+}
+function matchLink(s, at, end) {
+	const textEnd = indexOfUnescaped(s, "]", at + 1, end);
+	if (textEnd === -1 || s[textEnd + 1] !== "(") return null;
+	const urlEnd = s.indexOf(")", textEnd + 2);
+	if (urlEnd === -1 || urlEnd >= end) return null;
+	const url = s.slice(textEnd + 2, urlEnd).trim();
+	if (!url) return null;
+	return {
+		textEnd,
+		url,
+		end: urlEnd + 1
+	};
+}
+function sameFormat(a, b) {
+	const keys = /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)]);
+	keys.delete("text");
+	for (const k of keys) if (a[k] !== b[k]) return false;
+	return true;
+}
+function mergeRuns(runs) {
+	const out = [];
+	for (const r of runs) {
+		if (!r.text) continue;
+		const last = out[out.length - 1];
+		if (last && !r.math && sameFormat(last, r)) last.text += r.text;
+		else out.push({ ...r });
+	}
+	return out;
+}
+const SYMBOLS = {
+	alpha: "α",
+	beta: "β",
+	gamma: "γ",
+	delta: "δ",
+	epsilon: "ϵ",
+	varepsilon: "ε",
+	zeta: "ζ",
+	eta: "η",
+	theta: "θ",
+	vartheta: "ϑ",
+	iota: "ι",
+	kappa: "κ",
+	lambda: "λ",
+	mu: "μ",
+	nu: "ν",
+	xi: "ξ",
+	omicron: "ο",
+	pi: "π",
+	varpi: "ϖ",
+	rho: "ρ",
+	varrho: "ϱ",
+	sigma: "σ",
+	varsigma: "ς",
+	tau: "τ",
+	upsilon: "υ",
+	phi: "ϕ",
+	varphi: "φ",
+	chi: "χ",
+	psi: "ψ",
+	omega: "ω",
+	Gamma: "Γ",
+	Delta: "Δ",
+	Theta: "Θ",
+	Lambda: "Λ",
+	Xi: "Ξ",
+	Pi: "Π",
+	Sigma: "Σ",
+	Upsilon: "Υ",
+	Phi: "Φ",
+	Psi: "Ψ",
+	Omega: "Ω",
+	cdot: "·",
+	times: "×",
+	div: "÷",
+	pm: "±",
+	mp: "∓",
+	ast: "∗",
+	star: "⋆",
+	circ: "∘",
+	bullet: "•",
+	oplus: "⊕",
+	otimes: "⊗",
+	odot: "⊙",
+	setminus: "∖",
+	wedge: "∧",
+	land: "∧",
+	vee: "∨",
+	lor: "∨",
+	neg: "¬",
+	lnot: "¬",
+	cap: "∩",
+	cup: "∪",
+	sqcup: "⊔",
+	leq: "≤",
+	le: "≤",
+	geq: "≥",
+	ge: "≥",
+	neq: "≠",
+	ne: "≠",
+	approx: "≈",
+	equiv: "≡",
+	sim: "∼",
+	simeq: "≃",
+	cong: "≅",
+	propto: "∝",
+	ll: "≪",
+	gg: "≫",
+	prec: "≺",
+	succ: "≻",
+	preceq: "⪯",
+	succeq: "⪰",
+	in: "∈",
+	notin: "∉",
+	ni: "∋",
+	subset: "⊂",
+	supset: "⊃",
+	subseteq: "⊆",
+	supseteq: "⊇",
+	mid: "∣",
+	nmid: "∤",
+	parallel: "∥",
+	perp: "⊥",
+	models: "⊨",
+	vdash: "⊢",
+	to: "→",
+	rightarrow: "→",
+	leftarrow: "←",
+	gets: "←",
+	leftrightarrow: "↔",
+	Rightarrow: "⇒",
+	Leftarrow: "⇐",
+	Leftrightarrow: "⇔",
+	implies: "⟹",
+	iff: "⟺",
+	mapsto: "↦",
+	uparrow: "↑",
+	downarrow: "↓",
+	longrightarrow: "⟶",
+	longleftarrow: "⟵",
+	infty: "∞",
+	partial: "∂",
+	nabla: "∇",
+	forall: "∀",
+	exists: "∃",
+	nexists: "∄",
+	emptyset: "∅",
+	varnothing: "∅",
+	aleph: "ℵ",
+	hbar: "ℏ",
+	ell: "ℓ",
+	Re: "ℜ",
+	Im: "ℑ",
+	wp: "℘",
+	angle: "∠",
+	triangle: "△",
+	degree: "°",
+	prime: "′",
+	top: "⊤",
+	bot: "⊥",
+	therefore: "∴",
+	because: "∵",
+	ldots: "…",
+	dots: "…",
+	cdots: "⋯",
+	vdots: "⋮",
+	ddots: "⋱",
+	langle: "⟨",
+	rangle: "⟩",
+	lfloor: "⌊",
+	rfloor: "⌋",
+	lceil: "⌈",
+	rceil: "⌉",
+	vert: "|",
+	Vert: "‖",
+	lvert: "|",
+	rvert: "|",
+	lVert: "‖",
+	rVert: "‖",
+	lbrace: "{",
+	rbrace: "}",
+	backslash: "∖",
+	colon: ":",
+	percent: "%"
+};
+/** Spacing commands → spaces Word keeps inside an equation. */
+const SPACES = {
+	",": " ",
+	":": " ",
+	";": " ",
+	" ": " ",
+	quad: " ",
+	qquad: "  ",
+	"!": ""
+};
+/** \{ \} \% … : the character itself. */
+const ESCAPED = /* @__PURE__ */ new Set([
+	"{",
+	"}",
+	"%",
+	"$",
+	"&",
+	"#",
+	"_",
+	"|"
+]);
+const NARY = {
+	sum: {
+		chr: "∑",
+		integral: false
+	},
+	prod: {
+		chr: "∏",
+		integral: false
+	},
+	coprod: {
+		chr: "∐",
+		integral: false
+	},
+	int: {
+		chr: "∫",
+		integral: true
+	},
+	iint: {
+		chr: "∬",
+		integral: true
+	},
+	iiint: {
+		chr: "∭",
+		integral: true
+	},
+	oint: {
+		chr: "∮",
+		integral: true
+	},
+	bigcup: {
+		chr: "⋃",
+		integral: false
+	},
+	bigcap: {
+		chr: "⋂",
+		integral: false
+	},
+	bigoplus: {
+		chr: "⨁",
+		integral: false
+	},
+	bigotimes: {
+		chr: "⨂",
+		integral: false
+	},
+	bigvee: {
+		chr: "⋁",
+		integral: false
+	},
+	bigwedge: {
+		chr: "⋀",
+		integral: false
+	}
+};
+const FUNCTIONS = /* @__PURE__ */ new Set([
+	"sin",
+	"cos",
+	"tan",
+	"cot",
+	"sec",
+	"csc",
+	"arcsin",
+	"arccos",
+	"arctan",
+	"sinh",
+	"cosh",
+	"tanh",
+	"coth",
+	"log",
+	"ln",
+	"lg",
+	"exp",
+	"det",
+	"dim",
+	"ker",
+	"deg",
+	"gcd",
+	"arg",
+	"hom",
+	"Pr",
+	"lim",
+	"limsup",
+	"liminf",
+	"max",
+	"min",
+	"sup",
+	"inf",
+	"argmax",
+	"argmin"
+]);
+/** Functions whose subscript goes underneath (\lim_{n\to\infty}). */
+const LIMIT_FUNCTIONS = /* @__PURE__ */ new Set([
+	"lim",
+	"limsup",
+	"liminf",
+	"max",
+	"min",
+	"sup",
+	"inf",
+	"argmax",
+	"argmin"
+]);
+const ACCENTS = {
+	hat: "̂",
+	widehat: "̂",
+	tilde: "̃",
+	widetilde: "̃",
+	dot: "̇",
+	ddot: "̈",
+	vec: "⃗",
+	check: "̌",
+	breve: "̆",
+	acute: "́",
+	grave: "̀"
+};
+const FONTS = {
+	mathrm: { sty: "p" },
+	mathbf: { sty: "b" },
+	mathit: { sty: "i" },
+	boldsymbol: { sty: "bi" },
+	mathbb: {
+		scr: "double-struck",
+		sty: "p"
+	},
+	mathcal: {
+		scr: "script",
+		sty: "p"
+	},
+	mathscr: {
+		scr: "script",
+		sty: "p"
+	},
+	mathfrak: {
+		scr: "fraktur",
+		sty: "p"
+	},
+	mathsf: {
+		scr: "sans-serif",
+		sty: "p"
+	},
+	mathtt: {
+		scr: "monospace",
+		sty: "p"
+	}
+};
+const MATRIX_DELIMS = {
+	matrix: ["", ""],
+	pmatrix: ["(", ")"],
+	bmatrix: ["[", "]"],
+	Bmatrix: ["{", "}"],
+	vmatrix: ["|", "|"],
+	Vmatrix: ["‖", "‖"],
+	smallmatrix: ["", ""]
+};
+/** Ends the operand of a sum or integral: the next term starts after one of these. */
+const TERM_BREAK = /* @__PURE__ */ new Set([
+	"+",
+	"-",
+	"−",
+	"=",
+	"<",
+	">",
+	"≤",
+	"≥",
+	"≠",
+	"≈",
+	"≡",
+	",",
+	";",
+	"→",
+	"±",
+	"∓",
+	"∼",
+	"∝"
+]);
+function tokenize(chars) {
+	const out = [];
+	let i = 0;
+	const push = (t, from, to) => {
+		t.at = from;
+		t.end = to;
+		out.push(t);
+	};
+	while (i < chars.length) {
+		const c = chars[i];
+		if (c === "\\") {
+			const next = chars[i + 1];
+			if (next === void 0) throw invalid("a lone backslash at the end");
+			if (/[A-Za-z]/.test(next)) {
+				let j = i + 1;
+				let name = "";
+				while (j < chars.length && /[A-Za-z]/.test(chars[j])) name += chars[j++];
+				push({
+					k: "cmd",
+					v: name
+				}, i, j);
+				i = j;
+				continue;
+			}
+			if (next === "\\") push({ k: "newline" }, i, i + 2);
+			else push({
+				k: "cmd",
+				v: next
+			}, i, i + 2);
+			i += 2;
+			continue;
+		}
+		if (/\s/.test(c)) {
+			i++;
+			continue;
+		}
+		if (/[0-9]/.test(c)) {
+			let j = i;
+			let v = "";
+			while (j < chars.length && /[0-9.]/.test(chars[j])) v += chars[j++];
+			if (v.endsWith(".")) {
+				v = v.slice(0, -1);
+				j--;
+			}
+			push({
+				k: "num",
+				v
+			}, i, j);
+			i = j;
+			continue;
+		}
+		const one = (t) => push(t, i, i + 1);
+		if (c === "{") one({ k: "open" });
+		else if (c === "}") one({ k: "close" });
+		else if (c === "_") one({ k: "sub" });
+		else if (c === "^") one({ k: "sup" });
+		else if (c === "&") one({ k: "amp" });
+		else if (c === "'") one({
+			k: "char",
+			v: "′"
+		});
+		else if (c === "-") one({
+			k: "char",
+			v: "−"
+		});
+		else if (c === "*") one({
+			k: "char",
+			v: "∗"
+		});
+		else one({
+			k: "char",
+			v: c
+		});
+		i++;
+	}
+	return out;
+}
+function invalid(what) {
+	return new BridgeError("INVALID_OP", `Can't read the equation: ${what}.`, { hint: "Use standard LaTeX math (\\frac, ^, _, \\sqrt, \\sum, \\left( \\right), \\begin{pmatrix}…), or pass omml." });
+}
+var Parser = class {
+	toks;
+	chars;
+	i = 0;
+	constructor(toks, chars) {
+		this.toks = toks;
+		this.chars = chars;
+	}
+	parseAll() {
+		const seq = this.seq(/* @__PURE__ */ new Set(["eof"]));
+		if (this.i < this.toks.length) throw invalid(`unexpected "${show(this.toks[this.i])}"`);
+		return seq;
+	}
+	peek() {
+		return this.toks[this.i];
+	}
+	atStop(stops) {
+		const t = this.peek();
+		if (!t) return true;
+		if (t.k === "close") {
+			if (!stops.has("close")) throw invalid("an unmatched \"}\"");
+			return true;
+		}
+		if (t.k === "amp") return stops.has("amp");
+		if (t.k === "newline") return stops.has("newline");
+		if (t.k === "cmd" && t.v === "right") return stops.has("right");
+		if (t.k === "cmd" && t.v === "end") return stops.has("end");
+		if (t.k === "char" && t.v === "]" && stops.has("rbracket")) return true;
+		return false;
+	}
+	/** A sequence of atoms (each with its scripts) up to a stop token, which is left unconsumed. */
+	seq(stops) {
+		const out = [];
+		while (!this.atStop(stops)) {
+			const atom = this.atomWithScripts(stops);
+			if (atom) out.push(...atom);
+		}
+		return out;
+	}
+	/** One atom and any _ / ^ after it. Returns undefined for things that produce nothing (\limits). */
+	atomWithScripts(stops) {
+		const t = this.peek();
+		if (t.k === "sub" || t.k === "sup") return [this.scripts([], stops)];
+		const atom = this.atom(stops);
+		if (atom === void 0) return void 0;
+		if (atom.length === 1 && (atom[0].t === "nary" || atom[0].t === "func")) return atom;
+		const next = this.peek();
+		if (next && (next.k === "sub" || next.k === "sup")) return [this.scripts(atom, stops)];
+		return atom;
+	}
+	scripts(base, stops) {
+		let sub;
+		let sup;
+		for (;;) {
+			const t = this.peek();
+			if (t?.k === "sub" && sub === void 0) {
+				this.i++;
+				sub = this.argument(stops);
+			} else if (t?.k === "sup" && sup === void 0) {
+				this.i++;
+				sup = this.argument(stops);
+			} else break;
+		}
+		const node = {
+			t: "script",
+			base
+		};
+		if (sub) node.sub = sub;
+		if (sup) node.sup = sup;
+		return node;
+	}
+	/** The argument of a command or script: a {group} or a single atom. */
+	argument(stops) {
+		const t = this.peek();
+		if (!t) throw invalid("an argument is missing at the end");
+		if (t.k === "open") return this.group();
+		if (t.k === "close" || t.k === "amp" || t.k === "newline") throw invalid("an argument is missing");
+		return this.atom(stops) ?? [];
+	}
+	group() {
+		this.expect("open");
+		const inner = this.seq(/* @__PURE__ */ new Set(["close"]));
+		this.expect("close");
+		return inner;
+	}
+	expect(k) {
+		const t = this.peek();
+		if (!t || t.k !== k) throw invalid(k === "close" ? "a \"{\" is never closed" : `expected ${k}`);
+		this.i++;
+	}
+	/** Raw text of a {group}, as written, for \text{…}, \operatorname{…} and environment names. */
+	rawGroup() {
+		const open = this.peek();
+		if (!open || open.k !== "open") throw invalid("\\text and \\begin need {…}");
+		this.i++;
+		let depth = 1;
+		while (this.i < this.toks.length) {
+			const x = this.toks[this.i++];
+			if (x.k === "open") depth++;
+			if (x.k === "close" && --depth === 0) return this.chars.slice(open.end, x.at).join("");
+		}
+		throw invalid("a \"{\" is never closed");
+	}
+	atom(stops) {
+		const t = this.toks[this.i++];
+		switch (t.k) {
+			case "num": return [{
+				t: "run",
+				text: t.v
+			}];
+			case "open":
+				this.i--;
+				return this.group();
+			case "char": return this.charAtom(t.v, stops);
+			case "cmd": return this.command(t.v, stops);
+			default: throw invalid(`unexpected "${show(t)}"`);
+		}
+	}
+	/** ( … ) and [ … ] become growing delimiters when they match; anything else is a plain character. */
+	charAtom(c, stops) {
+		const close = c === "(" ? ")" : c === "[" ? "]" : void 0;
+		if (close && this.matchingIndex(c, close) !== -1) {
+			const inner = [];
+			while (!(this.peek()?.k === "char" && this.peek().v === close)) {
+				if (this.atStop(stops)) throw invalid(`"${c}" is never closed`);
+				const a = this.atomWithScripts(stops);
+				if (a) inner.push(...a);
+			}
+			this.i++;
+			return [{
+				t: "d",
+				beg: c,
+				end: close,
+				e: inner
+			}];
+		}
+		return [{
+			t: "run",
+			text: c
+		}];
+	}
+	/** Index of the token closing `open` at this level, or -1 when it never closes here. */
+	matchingIndex(open, close) {
+		let depth = 0;
+		let braces = 0;
+		for (let j = this.i; j < this.toks.length; j++) {
+			const x = this.toks[j];
+			if (x.k === "open") braces++;
+			else if (x.k === "close") {
+				if (braces === 0) return -1;
+				braces--;
+			} else if (braces === 0 && x.k === "char") {
+				if (x.v === open) depth++;
+				else if (x.v === close) {
+					if (depth === 0) return j;
+					depth--;
+				}
+			} else if (braces === 0 && (x.k === "amp" || x.k === "newline" || x.k === "cmd" && (x.v === "right" || x.v === "end"))) return -1;
+		}
+		return -1;
+	}
+	command(name, stops) {
+		if (name in SPACES) return SPACES[name] ? [{
+			t: "run",
+			text: SPACES[name]
+		}] : void 0;
+		if (ESCAPED.has(name)) return [{
+			t: "run",
+			text: name
+		}];
+		if (name === "limits" || name === "nolimits" || name === "displaystyle" || name === "textstyle") return void 0;
+		if (name === "left") return [this.leftRight()];
+		if (name === "begin") return [this.environment()];
+		if (name in NARY) return [this.nary(name, stops)];
+		if (FUNCTIONS.has(name)) return [this.func([{
+			t: "run",
+			text: name,
+			sty: "p"
+		}], LIMIT_FUNCTIONS.has(name), stops)];
+		if (name === "operatorname") {
+			const text = this.rawGroup();
+			return [this.func([{
+				t: "run",
+				text,
+				sty: "p"
+			}], false, stops)];
+		}
+		if (name in SYMBOLS) return [{
+			t: "run",
+			text: SYMBOLS[name]
+		}];
+		if (name in ACCENTS) return [{
+			t: "acc",
+			chr: ACCENTS[name],
+			e: this.argument(stops)
+		}];
+		if (name in FONTS) return styled(this.argument(stops), FONTS[name]);
+		switch (name) {
+			case "frac":
+			case "dfrac":
+			case "tfrac":
+			case "cfrac": return [{
+				t: "f",
+				num: this.argument(stops),
+				den: this.argument(stops)
+			}];
+			case "binom":
+			case "dbinom":
+			case "tbinom": return [{
+				t: "d",
+				beg: "(",
+				end: ")",
+				e: [{
+					t: "f",
+					num: this.argument(stops),
+					den: this.argument(stops),
+					noBar: true
+				}]
+			}];
+			case "sqrt": {
+				let deg;
+				const t = this.peek();
+				if (t?.k === "char" && t.v === "[") {
+					this.i++;
+					deg = this.seq(/* @__PURE__ */ new Set(["rbracket"]));
+					this.i++;
+				}
+				const node = {
+					t: "rad",
+					e: this.argument(stops)
+				};
+				if (deg) node.deg = deg;
+				return [node];
+			}
+			case "text":
+			case "textrm":
+			case "textit":
+			case "textbf":
+			case "mbox": return [{
+				t: "run",
+				text: this.rawGroup(),
+				nor: true
+			}];
+			case "overline":
+			case "bar": return [{
+				t: "bar",
+				top: true,
+				e: this.argument(stops)
+			}];
+			case "underline": return [{
+				t: "bar",
+				top: false,
+				e: this.argument(stops)
+			}];
+			case "overbrace": return [{
+				t: "group",
+				chr: "⏞",
+				top: true,
+				e: this.argument(stops)
+			}];
+			case "underbrace": return [{
+				t: "group",
+				chr: "⏟",
+				top: false,
+				e: this.argument(stops)
+			}];
+			case "boxed": return [{
+				t: "box",
+				e: this.argument(stops)
+			}];
+			case "overset":
+			case "stackrel": return [{
+				t: "lim",
+				low: false,
+				lim: this.argument(stops),
+				e: this.argument(stops)
+			}];
+			case "underset": return [{
+				t: "lim",
+				low: true,
+				lim: this.argument(stops),
+				e: this.argument(stops)
+			}];
+			case "big":
+			case "Big":
+			case "bigg":
+			case "Bigg":
+			case "bigl":
+			case "bigr":
+			case "Bigl":
+			case "Bigr": return;
+			default: throw invalid(`unknown command \\${name}`);
+		}
+	}
+	delimiter() {
+		const t = this.toks[this.i++];
+		if (!t) throw invalid("a delimiter is missing after \\left or \\right");
+		if (t.k === "char") return t.v === "." ? "" : t.v;
+		if (t.k === "cmd") {
+			if (t.v === "{" || t.v === "}" || t.v === "|") return t.v === "|" ? "‖" : t.v;
+			if (t.v in SYMBOLS) return SYMBOLS[t.v];
+		}
+		throw invalid(`"${show(t)}" can't be used as a delimiter`);
+	}
+	leftRight() {
+		const beg = this.delimiter();
+		const e = this.seq(/* @__PURE__ */ new Set(["right"]));
+		const t = this.peek();
+		if (!t || t.k !== "cmd" || t.v !== "right") throw invalid("\\left without \\right");
+		this.i++;
+		return {
+			t: "d",
+			beg,
+			end: this.delimiter(),
+			e
+		};
+	}
+	environment() {
+		const name = this.rawGroup();
+		if ((name === "array" || name === "alignedat") && this.peek()?.k === "open") this.rawGroup();
+		const rows = [[[]]];
+		const stops = /* @__PURE__ */ new Set([
+			"amp",
+			"newline",
+			"end"
+		]);
+		for (;;) {
+			const row = rows[rows.length - 1];
+			row[row.length - 1].push(...this.seq(stops));
+			const t = this.toks[this.i++];
+			if (!t) throw invalid(`\\begin{${name}} without \\end{${name}}`);
+			if (t.k === "amp") row.push([]);
+			else if (t.k === "newline") rows.push([[]]);
+			else {
+				const endName = this.rawGroup();
+				if (endName !== name) throw invalid(`\\begin{${name}} ended by \\end{${endName}}`);
+				break;
+			}
+		}
+		const last = rows[rows.length - 1];
+		if (rows.length > 1 && last.length === 1 && last[0].length === 0) rows.pop();
+		if (name === "cases") return {
+			t: "d",
+			beg: "{",
+			end: "",
+			e: [{
+				t: "m",
+				rows
+			}]
+		};
+		if (name === "aligned" || name === "align" || name === "align*" || name === "gathered" || name === "split" || name === "alignedat") return {
+			t: "eqArr",
+			rows: rows.map((r) => r.flatMap((cell, ci) => ci === 0 ? cell : [{
+				t: "run",
+				text: "&"
+			}, ...cell]))
+		};
+		const delims = MATRIX_DELIMS[name] ?? (name === "array" ? ["", ""] : void 0);
+		if (!delims) throw invalid(`unknown environment ${name}`);
+		const m = {
+			t: "m",
+			rows
+		};
+		return delims[0] || delims[1] ? {
+			t: "d",
+			beg: delims[0],
+			end: delims[1],
+			e: [m]
+		} : m;
+	}
+	nary(name, stops) {
+		const { chr, integral } = NARY[name];
+		let sub;
+		let sup;
+		for (;;) {
+			const t = this.peek();
+			if (t?.k === "cmd" && (t.v === "limits" || t.v === "nolimits")) this.i++;
+			else if (t?.k === "sub" && sub === void 0) {
+				this.i++;
+				sub = this.argument(stops);
+			} else if (t?.k === "sup" && sup === void 0) {
+				this.i++;
+				sup = this.argument(stops);
+			} else break;
+		}
+		const e = [];
+		while (!this.atStop(stops)) {
+			const t = this.peek();
+			if (t.k === "char" && TERM_BREAK.has(t.v)) break;
+			if (t.k === "cmd" && t.v in SYMBOLS && TERM_BREAK.has(SYMBOLS[t.v])) break;
+			const a = this.atomWithScripts(stops);
+			if (a) e.push(...a);
+		}
+		const node = {
+			t: "nary",
+			chr,
+			integral,
+			e
+		};
+		if (sub) node.sub = sub;
+		if (sup) node.sup = sup;
+		return node;
+	}
+	func(name, limits, stops) {
+		let fname = name;
+		let sub;
+		let sup;
+		for (;;) {
+			const t = this.peek();
+			if (t?.k === "cmd" && (t.v === "limits" || t.v === "nolimits")) this.i++;
+			else if (t?.k === "sub" && sub === void 0) {
+				this.i++;
+				sub = this.argument(stops);
+			} else if (t?.k === "sup" && sup === void 0) {
+				this.i++;
+				sup = this.argument(stops);
+			} else break;
+		}
+		if (sub && limits) {
+			fname = [{
+				t: "lim",
+				low: true,
+				e: fname,
+				lim: sub
+			}];
+			sub = void 0;
+		}
+		if (sub || sup) {
+			const s = {
+				t: "script",
+				base: fname
+			};
+			if (sub) s.sub = sub;
+			if (sup) s.sup = sup;
+			fname = [s];
+		}
+		const e = this.atStop(stops) || isTermBreak(this.peek()) ? [] : this.atomWithScripts(stops) ?? [];
+		return {
+			t: "func",
+			name: fname,
+			e
+		};
+	}
+};
+function isTermBreak(t) {
+	return !!t && (t.k === "char" && TERM_BREAK.has(t.v) || t.k === "cmd" && t.v in SYMBOLS && TERM_BREAK.has(SYMBOLS[t.v]));
+}
+function styled(nodes, fmt) {
+	return nodes.map((n) => n.t === "run" ? {
+		...n,
+		...fmt
+	} : n);
+}
+function rawOf(t) {
+	switch (t.k) {
+		case "cmd": return t.v.length === 1 ? t.v : `\\${t.v}`;
+		case "char":
+		case "num": return t.v;
+		case "sub": return "_";
+		case "sup": return "^";
+		case "amp": return "&";
+		case "newline": return "\n";
+		default: return "";
+	}
+}
+function show(t) {
+	switch (t.k) {
+		case "open": return "{";
+		case "close": return "}";
+		case "cmd": return `\\${t.v}`;
+		default: return rawOf(t);
+	}
+}
+function esc(s) {
+	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+const MATH_FONT = `<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>`;
+function runXml(r) {
+	const props = [];
+	if (r.nor) props.push("<m:nor/>");
+	if (r.scr) props.push(`<m:scr m:val="${r.scr}"/>`);
+	if (r.sty) props.push(`<m:sty m:val="${r.sty}"/>`);
+	return `<m:r>${props.length ? `<m:rPr>${props.join("")}</m:rPr>` : ""}${r.nor ? "" : MATH_FONT}<m:t xml:space="preserve">${esc(r.text)}</m:t></m:r>`;
+}
+function sameRunFormat(a, b) {
+	return a.sty === b.sty && a.scr === b.scr && a.nor === b.nor;
+}
+function seqXml(nodes) {
+	let out = "";
+	let pending;
+	const flush = () => {
+		if (pending) out += runXml(pending);
+		pending = void 0;
+	};
+	for (const n of nodes) {
+		if (n.t === "run") {
+			if (pending && sameRunFormat(pending, n)) pending = {
+				...pending,
+				text: pending.text + n.text
+			};
+			else {
+				flush();
+				pending = { ...n };
+			}
+			continue;
+		}
+		flush();
+		out += nodeXml(n);
+	}
+	flush();
+	return out;
+}
+const ctrl = `<m:ctrlPr>${MATH_FONT}</m:ctrlPr>`;
+const el = (name, nodes) => `<m:${name}>${seqXml(nodes)}</m:${name}>`;
+function nodeXml(n) {
+	switch (n.t) {
+		case "f": return `<m:f>${n.noBar ? `<m:fPr><m:type m:val="noBar"/>${ctrl}</m:fPr>` : ""}${el("num", n.num)}${el("den", n.den)}</m:f>`;
+		case "script":
+			if (n.sub && n.sup) return `<m:sSubSup>${el("e", n.base)}${el("sub", n.sub)}${el("sup", n.sup)}</m:sSubSup>`;
+			if (n.sub) return `<m:sSub>${el("e", n.base)}${el("sub", n.sub)}</m:sSub>`;
+			if (n.sup) return `<m:sSup>${el("e", n.base)}${el("sup", n.sup)}</m:sSup>`;
+			return seqXml(n.base);
+		case "pre": return `<m:sPre>${el("sub", n.sub)}${el("sup", n.sup)}${el("e", n.base)}</m:sPre>`;
+		case "rad": return n.deg && n.deg.length ? `<m:rad>${el("deg", n.deg)}${el("e", n.e)}</m:rad>` : `<m:rad><m:radPr><m:degHide m:val="1"/>${ctrl}</m:radPr><m:deg/>${el("e", n.e)}</m:rad>`;
+		case "nary": return `<m:nary><m:naryPr>${(n.chr !== "∫" ? `<m:chr m:val="${n.chr}"/>` : "") + `<m:limLoc m:val="${n.integral ? "subSup" : "undOvr"}"/>` + (n.sub ? "" : `<m:subHide m:val="1"/>`) + (n.sup ? "" : `<m:supHide m:val="1"/>`)}${ctrl}</m:naryPr>${el("sub", n.sub ?? [])}${el("sup", n.sup ?? [])}${el("e", n.e)}</m:nary>`;
+		case "d": return `<m:d><m:dPr><m:begChr m:val="${esc(n.beg)}"/><m:endChr m:val="${esc(n.end)}"/>${ctrl}</m:dPr>${el("e", n.e)}</m:d>`;
+		case "func": return `<m:func><m:funcPr>${ctrl}</m:funcPr>${el("fName", n.name)}${el("e", n.e)}</m:func>`;
+		case "lim": return n.low ? `<m:limLow>${el("e", n.e)}${el("lim", n.lim)}</m:limLow>` : `<m:limUpp>${el("e", n.e)}${el("lim", n.lim)}</m:limUpp>`;
+		case "acc": return `<m:acc><m:accPr><m:chr m:val="${n.chr}"/>${ctrl}</m:accPr>${el("e", n.e)}</m:acc>`;
+		case "bar": return `<m:bar><m:barPr><m:pos m:val="${n.top ? "top" : "bot"}"/>${ctrl}</m:barPr>${el("e", n.e)}</m:bar>`;
+		case "group": return `<m:groupChr><m:groupChrPr><m:chr m:val="${n.chr}"/><m:pos m:val="${n.top ? "top" : "bot"}"/><m:vertJc m:val="${n.top ? "bot" : "top"}"/>${ctrl}</m:groupChrPr>${el("e", n.e)}</m:groupChr>`;
+		case "box": return `<m:borderBox>${el("e", n.e)}</m:borderBox>`;
+		case "m": {
+			const cols = Math.max(1, ...n.rows.map((r) => r.length));
+			return `<m:m>${`<m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="${cols}"/><m:mcJc m:val="center"/></m:mcPr></m:mc></m:mcs>${ctrl}</m:mPr>`}${n.rows.map((r) => `<m:mr>${Array.from({ length: cols }, (_, c) => el("e", r[c] ?? [])).join("")}</m:mr>`).join("")}</m:m>`;
+		}
+		case "eqArr": return `<m:eqArr>${n.rows.map((r) => el("e", r)).join("")}</m:eqArr>`;
+	}
+}
+/** The m:oMath element for a LaTeX equation (namespaces declared by the caller). Throws INVALID_OP. */
+function latexToOmml(latex) {
+	const src = latex.trim().replace(/^\$+|\$+$/g, "").replace(/^\\\[|\\\]$/g, "").trim();
+	if (!src) throw invalid("it is empty");
+	const chars = [...src];
+	return `<m:oMath>${seqXml(new Parser(tokenize(chars), chars).parseAll())}</m:oMath>`;
+}
+/** Checks an agent's OMML: a single m:oMath or m:oMathPara, well-formed enough to insert. */
+function normalizeOmml(omml) {
+	const s = omml.trim();
+	if (!/^<m:oMath(Para)?[\s>]/.test(s) || !/<\/m:oMath(Para)?>$/.test(s)) throw new BridgeError("INVALID_OP", "omml must be one <m:oMath>…</m:oMath> (or m:oMathPara) element with the m: prefix.");
+	if (/<\/?w:(p|tbl|body)[\s>]/.test(s)) throw new BridgeError("INVALID_OP", "omml can't contain paragraphs or tables; give only the equation.");
+	return s;
+}
 // packages/core/dist/hosts/word/validate.js
 /**
 * Semantic checks a schema can't express. Runs before anything touches the document,
@@ -6635,8 +7865,37 @@ function validateBatch(ops, styles) {
 			suggestions: suggest(style, styles)
 		} });
 	};
+	/** Equations are converted up front, so a typo fails the batch before anything changes. */
+	const checkMath = (op, latex) => {
+		try {
+			latexToOmml(latex);
+		} catch (e) {
+			const err = e;
+			throw new BridgeError("INVALID_OP", `op ${op}: ${err.message}`, {
+				hint: err.hint,
+				details: {
+					op,
+					latex
+				}
+			});
+		}
+	};
+	const checkContent = (c, op) => {
+		for (const r of contentToRuns(c)) if (r.math) checkMath(op, r.text);
+	};
 	const checkBlocks = (blocks, op) => {
 		for (const b of blocks) {
+			if (b.type === "equation") {
+				if (b.latex !== void 0) checkMath(op, b.latex);
+				else try {
+					normalizeOmml(b.omml);
+				} catch (e) {
+					throw new BridgeError("INVALID_OP", `op ${op}: ${e.message}`, { details: { op } });
+				}
+				continue;
+			}
+			if (b.type === "table") b.rows.forEach((row) => row.forEach((cell) => checkContent(cell, op)));
+			else if ("text" in b || "runs" in b || "md" in b) checkContent(b, op);
 			if ("style" in b) checkStyle(b.style, op);
 			const runsList = b.type === "table" ? b.rows.flatMap((row) => row.flatMap((cell) => cell.runs ?? [])) : "runs" in b ? b.runs ?? [] : [];
 			for (const r of runsList) checkStyle(r.char_style, op);
@@ -6655,6 +7914,20 @@ function validateBatch(ops, styles) {
 				checkBlocks(o.blocks, i);
 				break;
 			}
+			case "copy":
+			case "move": {
+				const byIds = o.ids !== void 0;
+				const byRange = o.from !== void 0 || o.to !== void 0;
+				if (byIds === byRange) invalid(i, `${o.op} takes either ids or a from/to range.`);
+				if (byRange && (o.from === void 0 || o.to === void 0)) invalid(i, `a ${o.op} range needs both from and to.`);
+				const relative = o.position === "before" || o.position === "after";
+				if (relative && !o.anchor) invalid(i, `position "${o.position}" needs an anchor block id.`);
+				if (!relative && o.anchor) invalid(i, `position "${o.position}" takes no anchor; use container instead.`);
+				if (relative && o.container) invalid(i, "container is only valid with position start or end.");
+				const moved = new Set(o.ids ?? [o.from, o.to]);
+				if (o.op === "move" && o.anchor && moved.has(o.anchor)) invalid(i, "a block can't be moved next to itself.");
+				break;
+			}
 			case "update":
 				if (![
 					o.style,
@@ -6665,6 +7938,7 @@ function validateBatch(ops, styles) {
 				].some((v) => v !== void 0)) invalid(i, "update needs at least one of style, align, text, runs or md.");
 				checkStyle(o.style, i);
 				for (const r of o.runs ?? []) checkStyle(r.char_style, i);
+				checkContent(o, i);
 				break;
 			case "update_table": {
 				if (!o.id.startsWith("t")) invalid(i, `update_table needs a table id (t<n>), got ${o.id}; use update for paragraphs.`);
@@ -6676,6 +7950,7 @@ function validateBatch(ops, styles) {
 				}
 				const cells = [...(o.rows ?? []).flat(), ...o.cells ?? []];
 				for (const c of cells) for (const r of c.runs ?? []) checkStyle(r.char_style, i);
+				for (const c of cells) checkContent(c, i);
 				break;
 			}
 			case "replace":
@@ -6721,6 +7996,15 @@ var PartialFailure = class {
 	payload;
 	constructor(payload) {
 		this.payload = payload;
+	}
+};
+/** A result with images (PNG, base64) after its JSON payload (MCP: image content). */
+var WithImages = class {
+	payload;
+	images;
+	constructor(payload, images) {
+		this.payload = payload;
+		this.images = images;
 	}
 };
 function isAbsolutePath(p) {
@@ -6827,21 +8111,67 @@ const newDocument = defineCommand({
 });
 const saveDocument = defineCommand({
 	name: "save_document",
-	description: "Save the document in Word (same as the user pressing Save). Only call this when the user asks. A never-saved document shows Word's Save dialog.",
-	input: object$2({ doc: DocId.optional() }),
+	description: "Save the document in Word (same as the user pressing Save). Only call this when the user asks. With path (an absolute .docx path) it does Save As: Word saves the document there and keeps editing that file; an existing file is only replaced with overwrite: true. Without path, a never-saved document shows Word's Save dialog, with `name` as the suggested file name when given.",
+	input: object$2({
+		doc: DocId.optional(),
+		path: string().optional().describe("Save As: absolute path of the .docx to save to"),
+		overwrite: boolean().default(false),
+		name: string().min(1).optional().describe("Without path: file name (no extension) for a never-saved document")
+	}),
 	async run(ctx, input) {
 		const entry = ctx.registry.resolve(input.doc);
-		await ctx.registry.enqueue(entry, () => entry.host.save());
+		if (input.path === void 0) {
+			const req = input.name !== void 0 ? { name: input.name.replace(/\.docx$/i, "") } : {};
+			await ctx.registry.enqueue(entry, () => entry.host.save(req));
+			return {
+				doc: entry.id,
+				saved: true
+			};
+		}
+		requireAbsolute$1(input.path, "path");
+		if (/^[\\/]{2}/.test(input.path)) throw new BridgeError("INVALID_OP", "path must be a local file, not a network path.");
+		if (!/\.docx$/i.test(input.path)) throw new BridgeError("INVALID_OP", "path must end in .docx.");
+		const dest = await ctx.word.canonical(input.path);
+		const current = entry.hello.url;
+		if (isAbsolutePath(current) && await ctx.word.canonical(current) === dest) {
+			await ctx.registry.enqueue(entry, () => entry.host.save({}));
+			return {
+				doc: entry.id,
+				saved: true,
+				path: input.path
+			};
+		}
+		if (!input.overwrite && await ctx.files.exists(input.path)) throw new BridgeError("INVALID_OP", `${input.path} already exists.`, { hint: "Ask the user before replacing it, then pass overwrite: true." });
+		if (await ctx.word.openState(input.path) !== "closed") throw new BridgeError("INVALID_OP", `${input.path} is open in Word; Word can't save another document over it.`);
+		await ctx.registry.enqueue(entry, () => ctx.word.saveAs({
+			path: isAbsolutePath(current) ? current : "",
+			name: entry.hello.title
+		}, input.path));
+		try {
+			const info = await entry.host.info();
+			entry.hello = {
+				...entry.hello,
+				url: info.url,
+				title: info.title
+			};
+		} catch {
+			entry.hello = {
+				...entry.hello,
+				url: input.path,
+				title: input.path.split(/[\\/]/).pop() ?? input.path
+			};
+		}
 		return {
 			doc: entry.id,
-			saved: true
+			saved: true,
+			path: input.path
 		};
 	}
 });
 // packages/core/dist/commands/edit.js
 const applyEdits = defineCommand({
 	name: "apply_edits",
-	description: "Apply a batch of edits to the open document; the user sees them happen in Word. Operations: insert (before/after a block id, or start/end of a container), update (text/runs/md, style, align; keeps the id), update_table (cells of a table, keeping its formatting; rows or cells), replace (a block by new blocks), delete (ids, or a from/to range), find_replace. Group related changes into one call. The whole batch is validated before anything changes; with on_error rollback (default) a failure mid-batch reverts it. Edits to blocks the user changed since your last read fail with STALE_BLOCK. Returns batch_id and the ids of created blocks. Use the document's styles (list_styles); a missing style is an error, never silently replaced.",
+	description: "Apply a batch of edits to the open document; the user sees them happen in Word. Operations: insert (before/after a block id, or start/end of a container), update (text/runs/md, style, align; keeps the id), update_table (cells of a table, keeping its formatting; rows or cells), replace (a block by new blocks), delete (ids, or a from/to range), find_replace, copy and move (blocks with all their formatting, e.g. a table to an appendix). Blocks: heading, paragraph, list_item (continue_list joins an existing list), table, image (align), equation (LaTeX or OMML), page_break; inline equations go in md as $…$ or as runs with math: true. New blocks take only the formatting you give, never the anchor's highlight or bold. Deleting what separates two tables keeps one empty paragraph (kept_empty) so they don't merge. Group related changes into one call. The whole batch is validated before anything changes; with on_error rollback (default) a failure mid-batch reverts it. Edits to blocks the user changed since your last read fail with STALE_BLOCK. Returns batch_id and the ids of created blocks. Use the document's styles (list_styles); a missing style is an error, never silently replaced.",
 	input: ApplyEditsInput,
 	async run(ctx, input) {
 		const entry = ctx.registry.resolve(input.doc);
@@ -6923,9 +8253,51 @@ async function resolveImages(ops, files) {
 	} : o));
 }
 // packages/core/dist/commands/export.js
+/**
+* Word renders a PDF from whichever window it considers current, so exports of different documents
+* must not interleave: one at a time, across every document.
+*/
+let exportChain = Promise.resolve();
+function serialized(fn) {
+	const run = exportChain.then(fn, fn);
+	exportChain = run.then(() => void 0, () => void 0);
+	return run;
+}
+/**
+* The PDF of this document, checked against Word's own page count for it: Word for Mac has been seen
+* exporting another open window instead. The add-in brings the document's window to the front first;
+* a mismatch is retried once and then refused, so a wrong PDF is never written.
+*/
+async function exportChecked(ctx, entry) {
+	requireCapability(entry.hello.capabilities, "pdf", entry.hello.platform);
+	return serialized(async () => {
+		let last;
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const pdf = await ctx.registry.enqueue(entry, () => entry.host.exportPdf());
+			const pdfPages = countPdfPages(pdf.base64);
+			if (pdf.pages === void 0 || pdfPages === 0 || pdf.pages === pdfPages) return {
+				base64: pdf.base64,
+				pages: pdfPages || (pdf.pages ?? 0)
+			};
+			last = {
+				pdfPages,
+				wordPages: pdf.pages
+			};
+			ctx.log("export_pdf.mismatch", {
+				doc: entry.id,
+				...last,
+				attempt
+			});
+		}
+		throw new BridgeError("HOST_ERROR", `Word exported a PDF of ${last.pdfPages} pages, but ${entry.id} has ${last.wordPages}: it rendered another open document. Nothing was written.`, {
+			hint: "Ask the user to bring this document's window to the front in Word (or close other documents), then retry.",
+			details: last
+		});
+	});
+}
 const exportPdf = defineCommand({
 	name: "export_pdf",
-	description: "Render the document to PDF in memory. Without path it only returns the page count and size (nothing is written), which is how to check a page limit. With an absolute path it writes the PDF there; an existing file is only replaced with overwrite: true.",
+	description: "Render the document to PDF in memory. Without path it only returns the page count and size (nothing is written), which is how to check a page limit. With an absolute path it writes the PDF there; an existing file is only replaced with overwrite: true. To look at the pages, use render_pages.",
 	input: object$2({
 		doc: DocId.optional(),
 		path: string().optional().describe("Absolute destination path of the PDF"),
@@ -6934,24 +8306,167 @@ const exportPdf = defineCommand({
 	async run(ctx, input) {
 		const entry = ctx.registry.resolve(input.doc);
 		if (input.path !== void 0) requireAbsolute$1(input.path, "path");
-		requireCapability(entry.hello.capabilities, "pdf", entry.hello.platform);
-		const pdf = await ctx.registry.enqueue(entry, () => entry.host.exportPdf());
-		const pages = pdf.pages ?? countPdfPages(pdf.base64);
+		const pdf = await exportChecked(ctx, entry);
 		const bytes = Math.floor(pdf.base64.replace(/=+$/, "").length * 3 / 4);
 		if (input.path !== void 0) {
 			await ctx.files.writeBase64(input.path, pdf.base64, { overwrite: input.overwrite });
 			return {
 				doc: entry.id,
-				pages,
+				pages: pdf.pages,
 				bytes,
 				path: input.path
 			};
 		}
 		return {
 			doc: entry.id,
-			pages,
+			pages: pdf.pages,
 			bytes
 		};
+	}
+});
+const MAX_PAGES = 8;
+const renderPages = defineCommand({
+	name: "render_pages",
+	description: `Show pages of the document as images, as Word lays them out (at most ${MAX_PAGES} per call), to check layout: figures, tables split across pages, blank pages, what fits. Nothing is written to disk. To know which page a block is on, read_document with pages: true is cheaper.`,
+	input: object$2({
+		doc: DocId.optional(),
+		from: number$1().int().min(1).default(1).describe("First page (1-based)"),
+		to: number$1().int().min(1).optional().describe(`Last page; defaults to from + 7`),
+		width: number$1().int().min(300).max(1600).default(900).describe("Image width in pixels")
+	}),
+	async run(ctx, input) {
+		const entry = ctx.registry.resolve(input.doc);
+		const last = input.to ?? input.from + MAX_PAGES - 1;
+		if (last < input.from) throw new BridgeError("INVALID_OP", "to must be at least from.");
+		if (last - input.from + 1 > MAX_PAGES) throw new BridgeError("INVALID_OP", `At most ${MAX_PAGES} pages per call; ask for a smaller range.`);
+		const pdf = await exportChecked(ctx, entry);
+		if (input.from > pdf.pages) throw new BridgeError("INVALID_OP", `The document has ${pdf.pages} pages.`, { details: { pages: pdf.pages } });
+		const out = await ctx.renderer.render(pdf.base64, {
+			first: input.from,
+			last,
+			widthPx: input.width
+		});
+		const shown = out.images.length;
+		return new WithImages({
+			doc: entry.id,
+			pages: out.pages,
+			shown: shown ? [input.from, input.from + shown - 1] : []
+		}, out.images.map((base64) => ({
+			base64,
+			mimeType: "image/png"
+		})));
+	}
+});
+// packages/core/dist/commands/find.js
+const CONTEXT = 40;
+const PAGE_SIZE = 1e3;
+/** Text of each searchable part of a block: one for a paragraph, one per cell for a table. */
+function searchableParts(b) {
+	switch (b.type) {
+		case "heading":
+		case "paragraph":
+		case "list_item": return [{ text: b.text ?? (b.runs ?? []).map((r) => r.text).join("") }];
+		case "table": return b.rows.flatMap((row, r) => row.map((cell, c) => ({
+			text: cell.text,
+			row: r,
+			col: c
+		})));
+		case "equation": return [{ text: b.latex }];
+		case "image": return b.alt_text ? [{ text: b.alt_text }] : [];
+		default: return [];
+	}
+}
+function buildPattern(pattern, opts) {
+	let source = opts.regex ? pattern : pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	if (opts.wholeWord) source = `(?<![\\p{L}\\p{N}_])(?:${source})(?![\\p{L}\\p{N}_])`;
+	try {
+		return new RegExp(source, `g${opts.matchCase ? "" : "i"}u`);
+	} catch (e) {
+		throw new BridgeError("INVALID_OP", `Invalid regular expression: ${e.message}`, { hint: "Use JavaScript regex syntax, or pass regex: false to search for the literal text." });
+	}
+}
+function findIn(blocks, re, limit) {
+	const matches = [];
+	let total = 0;
+	for (const b of blocks) for (const part of searchableParts(b)) {
+		re.lastIndex = 0;
+		for (let m = re.exec(part.text); m; m = re.exec(part.text)) {
+			if (m[0] === "") {
+				re.lastIndex++;
+				continue;
+			}
+			total++;
+			if (matches.length < limit) {
+				const start = Math.max(0, m.index - CONTEXT);
+				const end = Math.min(part.text.length, m.index + m[0].length + CONTEXT);
+				const hit = {
+					id: b.id,
+					type: b.type,
+					match: m[0],
+					context: `${start > 0 ? "…" : ""}${part.text.slice(start, end)}${end < part.text.length ? "…" : ""}`
+				};
+				if (part.row !== void 0) {
+					hit.row = part.row;
+					hit.col = part.col;
+				}
+				if (b.page !== void 0) hit.page = b.page;
+				matches.push(hit);
+			}
+		}
+	}
+	return {
+		matches,
+		total
+	};
+}
+const find = defineCommand({
+	name: "find",
+	description: "Search the document's text, including table cells and equations (as LaTeX), and get the ids of the blocks that match (with row/col for cells) and some context around each match. Literal text by default; regex: true takes a JavaScript regular expression, e.g. \"(Tabla|Figura) \\\\d+\". Doesn't change anything and doesn't count as reading those blocks: read_document them before editing.",
+	input: object$2({
+		doc: DocId.optional(),
+		pattern: string().min(1),
+		regex: boolean().default(false),
+		match_case: boolean().default(false),
+		whole_word: boolean().default(false),
+		container: Container.default("body"),
+		from: string().optional().describe("Search from this block id"),
+		to: string().optional().describe("Up to this block id"),
+		pages: boolean().default(false).describe("Add the page of each match (Word desktop)"),
+		limit: number$1().int().min(1).max(500).default(100)
+	}),
+	async run(ctx, input) {
+		const entry = ctx.registry.resolve(input.doc);
+		if (input.pages) requireCapability(entry.hello.capabilities, "pages", entry.hello.platform);
+		const re = buildPattern(input.pattern, {
+			regex: input.regex,
+			matchCase: input.match_case,
+			wholeWord: input.whole_word
+		});
+		const blocks = [];
+		let from = input.from;
+		for (;;) {
+			const req = {
+				container: input.container,
+				detail: "text",
+				limit: PAGE_SIZE,
+				pages: input.pages,
+				mark_seen: false,
+				...from !== void 0 ? { from } : {},
+				...input.to !== void 0 ? { to: input.to } : {}
+			};
+			const page = await ctx.registry.enqueue(entry, () => entry.host.read(req));
+			blocks.push(...page.blocks);
+			if (!page.next) break;
+			from = page.next;
+		}
+		const { matches, total } = findIn(blocks, re, input.limit);
+		const out = {
+			doc: entry.id,
+			count: total,
+			matches
+		};
+		if (total > matches.length) out.truncated = true;
+		return out;
 	}
 });
 // packages/core/dist/commands/metadata.js
@@ -7091,11 +8606,12 @@ const openDocument = defineCommand({
 // packages/core/dist/commands/read.js
 const readDocument = defineCommand({
 	name: "read_document",
-	description: "Read blocks (headings, paragraphs, list items, tables, images, opaque objects) with their ids and styles. Start large documents with detail outline, then read ranges with from/to. detail full adds inline formatting and is slow: use it for small ranges. Ids are valid only during this Word session. container selects body (default), header:<section>:<primary|first|even> or footer:<…>.",
+	description: "Read blocks (headings, paragraphs, list items, tables, images, equations, opaque objects) with their ids and styles. Start large documents with detail outline, then read ranges with from/to. detail full adds inline formatting (bold, highlight, color…), alignment, indents and table cell formatting, and is slow: use it for small ranges. pages: true adds the page each block starts on. Equations read as LaTeX (runs with math: true, or equation blocks). list_id tells which list items share a list. Ids are valid only during this Word session. container selects body (default), header:<section>:<primary|first|even> or footer:<…>.",
 	input: ReadDocumentInput,
 	async run(ctx, input) {
 		const { doc, ...req } = input;
 		const entry = ctx.registry.resolve(doc);
+		if (req.pages) requireCapability(entry.hello.capabilities, "pages", entry.hello.platform);
 		const result = await ctx.registry.enqueue(entry, () => entry.host.read(req));
 		return {
 			doc: entry.id,
@@ -7119,7 +8635,7 @@ const listStyles = defineCommand({
 // packages/core/dist/commands/script.js
 const runOfficeJs = defineCommand({
 	name: "run_officejs",
-	description: "Escape hatch: run Office.js code inside Word for something no other tool covers. The code is the body of an async function receiving `context` (a Word.RequestContext) and `Word`; call `await context.sync()` yourself and return a JSON-serializable value. It is logged, it can't be undone with undo_last_batch, and earlier batches stop being undoable. Prefer apply_edits whenever it can do the job.",
+	description: "Escape hatch: run Office.js code inside Word for something no other tool covers. The code is the body of an async function receiving `context` (a Word.RequestContext) and `Word`; call `await context.sync()` yourself and return a JSON-serializable value. It is logged, it can't be undone with undo_last_batch, and earlier batches stop being undoable. What it changes counts as your edit (no STALE_BLOCK afterwards), but re-read the blocks before editing them with apply_edits. Prefer apply_edits whenever it can do the job.",
 	input: object$2({
 		doc: DocId.optional(),
 		code: string().min(1).max(5e4),
@@ -7155,12 +8671,14 @@ function createCatalog() {
 		newDocument,
 		documentInfo,
 		readDocument,
+		find,
 		listStyles,
 		applyEdits,
 		undoLastBatch,
 		getMetadata,
 		setMetadata,
 		exportPdf,
+		renderPages,
 		saveDocument,
 		runOfficeJs
 	];
@@ -7175,9 +8693,13 @@ const SERVER_INSTRUCTIONS = `Office Bridge edits the Word documents the user has
   Ids (p12, t3) are only valid during the current Word session.
 - Group changes into few apply_edits calls and use the document's own styles (list_styles).
   To change a table's cells, use update_table: it keeps the table's formatting (replace rebuilds it).
+  To copy or move blocks with their formatting (a table to an appendix), use the copy and move ops.
+- find searches text (regex too), including table cells, and returns block ids.
+- Equations: equation blocks (LaTeX), or $…$ inside md; read_document shows them as LaTeX.
+- To check layout: read_document with pages: true (page of each block) or render_pages (page images).
 - STALE_BLOCK means the user edited that text after your last read: re-read, never force without asking.
 - undo_last_batch undoes one agent batch at a time. run_officejs is a last resort and can't be undone that way.
-- Only call save_document when the user asks. export_pdf without path just counts pages.`;
+- Only call save_document when the user asks (path saves as another .docx). export_pdf without path just counts pages.`;
 // node_modules/ws/lib/constants.js
 var require_constants$5 = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	const BINARY_TYPES = [
@@ -11760,6 +13282,14 @@ function renderManifest(template, v) {
 	};
 	return template.replace(/\{\{(\w+)\}\}/g, (m, key) => values[key] ?? m);
 }
+/**
+* The version in an add-in manifest's <Version>, or undefined. Documents marked to open with the
+* panel must name the version Word has installed: Word ignores a reference to any other one.
+*/
+function manifestVersion(xml) {
+	const m = /<Version>\s*([0-9]+(?:\.[0-9]+){0,3})\s*<\/Version>/.exec(xml);
+	return m ? officeVersion(m[1]) : void 0;
+}
 // packages/bridge/dist/autoopen/marker.js
 const XML_DECL = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const NS_PKG_RELS = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -11794,7 +13324,7 @@ function markPackage(pkg, opts, limits = DEFAULT_LIMITS) {
 	const addinId = opts.addinId.toLowerCase();
 	const ours = Object.keys(files).find((name) => /^word\/webextensions\/webextension\d+\.xml$/.test(name) && referenceId(edit.text(name)) === addinId);
 	const webext = ours ?? edit.freeName("word/webextensions/webextension", ".xml");
-	if (ours) edit.set(ours, withAutoShow(edit.text(ours)));
+	if (ours) edit.set(ours, withVersion(withAutoShow(edit.text(ours)), officeVersion(opts.version)));
 	else edit.set(webext, newWebExtension(opts));
 	edit.override(`/${webext}`, CT_WEBEXT);
 	const taskpanes = edit.taskpanesPath();
@@ -11916,6 +13446,13 @@ function relativeTarget(from, part) {
 function newWebExtension(opts) {
 	return `${XML_DECL}<we:webextension xmlns:we="${NS_WE}" id="{${randomUUID().toUpperCase()}}"><we:reference id="${opts.addinId}" version="${officeVersion(opts.version)}" store="developer" storeType="Registry"/><we:alternateReferences/><we:properties>${AUTO_SHOW_PROPERTY}</we:properties><we:bindings/><we:snapshot xmlns:r="${NS_R}"/></we:webextension>`;
 }
+/** Word opens the panel only for a reference to the add-in version it has installed. */
+function withVersion(xml, version) {
+	const tag = /<we:reference\b[^>]*>/.exec(xml)?.[0];
+	if (!tag || attr(tag, "version") === version) return xml;
+	const fixed = attr(tag, "version") !== void 0 ? tag.replace(/\sversion="[^"]*"/, ` version="${version}"`) : tag.replace("<we:reference", `<we:reference version="${version}"`);
+	return xml.replace(tag, fixed);
+}
 function withAutoShow(xml) {
 	const existing = new RegExp(`<we:property\\b[^>]*name="${AUTO_SHOW}"[^>]*/>`).exec(xml)?.[0];
 	if (existing) return xml.replace(existing, AUTO_SHOW_PROPERTY);
@@ -11941,14 +13478,14 @@ function withVisiblePane(xml, relId) {
 	return doc.replace("</wetp:taskpanes>", `${pane}</wetp:taskpanes>`);
 }
 // packages/bridge/dist/autoopen/node-marker.js
-const execFileAsync$1 = promisify(execFile);
+const execFileAsync$2 = promisify(execFile);
 /**
 * A copy that keeps mode, ACLs and extended attributes. On macOS Node's copyFile drops every
 * extended attribute, the download quarantine included (libuv 1.52), so `cp -p` makes it there.
 * Elsewhere copyFile is Windows' CopyFileW, which keeps alternate streams (Mark of the Web).
 */
 async function copyPreserving(src, dest) {
-	if (process.platform === "darwin") await execFileAsync$1("/bin/cp", [
+	if (process.platform === "darwin") await execFileAsync$2("/bin/cp", [
 		"-p",
 		src,
 		dest
@@ -12003,14 +13540,22 @@ var NodeAutoOpenMarker = class {
 	}
 };
 // packages/bridge/dist/autoopen/word-app.js
-const execFileAsync = promisify(execFile);
-const defaultRunner = async (cmd, args, timeoutMs) => (await execFileAsync(cmd, args, {
+const execFileAsync$1 = promisify(execFile);
+const defaultRunner = async (cmd, args, timeoutMs) => (await execFileAsync$1(cmd, args, {
 	timeout: timeoutMs,
 	encoding: "utf8",
 	windowsHide: true
 })).stdout;
 const OSASCRIPT_TIMEOUT_MS = 1e4;
 const OPEN_TIMEOUT_MS = 3e4;
+/** Long enough for the user to answer Word's "grant access" prompt. */
+const SAVE_AS_TIMEOUT_MS = 12e4;
+/** The useful part of a failed osascript: its error line, not the command and script. */
+function scriptError(e) {
+	const err = e;
+	if (err.killed || err.signal === "SIGTERM") return "it took too long";
+	return (err.stderr ?? "").trim().split("\n").pop() || "it failed";
+}
 /** Asked outside any `tell`: telling Word would launch it, and could trigger macOS's permission prompt. */
 const IS_RUNNING = "application \"Microsoft Word\" is running";
 /**
@@ -12049,6 +13594,30 @@ const CLOSE = `on run argv
           end if
           return "unsaved"
         end if
+      end if
+    end repeat
+  end tell
+  return "missing"
+end run`;
+/**
+* Save As: argv[1] is the document's POSIX path as Word lists it ("" for a never-saved document,
+* then matched by argv[2], its name); argv[3] is the destination. Saves as .docx.
+*/
+const SAVE_AS = `on run argv
+  set src to item 1 of argv
+  set nm to item 2 of argv
+  set dest to (POSIX file (item 3 of argv)) as string
+  tell application "Microsoft Word"
+    repeat with i from 1 to (count of documents)
+      set d to document i
+      set fn to full name of d
+      set p to ""
+      try
+        set p to POSIX path of fn
+      end try
+      if (src is not "" and p is src) or (src is "" and (name of d) is nm) then
+        save as d file name dest file format format document
+        return "saved"
       end if
     end repeat
   end tell
@@ -12116,6 +13685,20 @@ function createWordApp(opts = {}) {
 				"Microsoft Word",
 				absPath
 			], OPEN_TIMEOUT_MS);
+		},
+		async saveAs(doc, dest) {
+			const src = doc.path ? (await findOpen(await canonical(doc.path)))?.path ?? doc.path : "";
+			let out;
+			try {
+				out = (await run("osascript", osascriptArgs(SAVE_AS, [
+					src,
+					doc.name,
+					dest
+				]), SAVE_AS_TIMEOUT_MS)).trim();
+			} catch (e) {
+				throw new BridgeError("HOST_ERROR", `Word didn't save ${paths.basename(dest)}: ${scriptError(e)}`, { hint: "Word may be asking the user to grant access to that folder: ask them to look at Word, then check whether the file was saved." });
+			}
+			if (out !== "saved") throw new BridgeError("HOST_ERROR", `Word didn't find ${doc.name || doc.path} among its open documents.`);
 		}
 	};
 	const unsupported = () => new BridgeError("UNSUPPORTED", "Opening and closing Word documents is only available on macOS and Windows.");
@@ -12130,6 +13713,9 @@ function createWordApp(opts = {}) {
 		async open(absPath) {
 			if (platform !== "win32") throw unsupported();
 			await run("rundll32", ["url.dll,FileProtocolHandler", absPath], OPEN_TIMEOUT_MS);
+		},
+		async saveAs() {
+			throw new BridgeError("UNSUPPORTED", "Saving under another name is only available on macOS for now.", { hint: "Without path, save_document saves in place (and shows Word's dialog for a new document)." });
 		}
 	};
 }
@@ -12143,6 +13729,10 @@ var NodeFileAccess = class {
 		} catch (e) {
 			throw new BridgeError("INVALID_OP", `Can't read ${absPath}: ${e.code ?? String(e)}.`);
 		}
+	}
+	async exists(absPath) {
+		requireAbsolute(absPath);
+		return existsSync(absPath);
 	}
 	async writeBase64(absPath, b64, opts) {
 		requireAbsolute(absPath);
@@ -29935,6 +31525,17 @@ var StreamableHTTPServerTransport = class {
 	}
 };
 // packages/bridge/dist/daemon/mcp.js
+/** A JSON summary first, then the pictures (render_pages), so the agent sees them. */
+function imageResult(out) {
+	return { content: [{
+		type: "text",
+		text: JSON.stringify(out.payload)
+	}, ...out.images.map((i) => ({
+		type: "image",
+		data: i.base64,
+		mimeType: i.mimeType
+	}))] };
+}
 function textResult(value, isError = false) {
 	const result = { content: [{
 		type: "text",
@@ -29963,7 +31564,8 @@ function createMcpHandler(deps) {
 					ms: Date.now() - started,
 					ok: !(out instanceof PartialFailure)
 				});
-				return out instanceof PartialFailure ? textResult(out.payload, true) : textResult(out);
+				if (out instanceof PartialFailure) return textResult(out.payload, true);
+				return out instanceof WithImages ? imageResult(out) : textResult(out);
 			} catch (e) {
 				const error = toErrorPayload(e);
 				deps.logger.info("tool", {
@@ -30021,6 +31623,79 @@ function createMcpHandler(deps) {
 		closeAll
 	};
 }
+// packages/bridge/dist/daemon/page-renderer.js
+const execFileAsync = promisify(execFile);
+const RENDER_TIMEOUT_MS = 6e4;
+/**
+* PDF pages → PNG with macOS's own PDFKit, through osascript (JavaScript for Automation): nothing to
+* install. Arguments: pdf path, output folder, width in px, first page, last page (1-based).
+*/
+const JXA = `ObjC.import('Foundation');
+ObjC.import('Quartz');
+ObjC.import('AppKit');
+function run(argv) {
+  const [pdfPath, outDir, widthStr, first, last] = argv;
+  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(pdfPath));
+  if (!doc || doc.isNil()) throw new Error('cannot open the PDF');
+  const n = doc.pageCount;
+  const from = Math.max(1, parseInt(first, 10));
+  const to = Math.min(n, parseInt(last, 10));
+  const width = parseInt(widthStr, 10);
+  const files = [];
+  for (let i = from; i <= to; i++) {
+    const page = doc.pageAtIndex(i - 1);
+    const box = page.boundsForBox($.kPDFDisplayBoxMediaBox);
+    const size = $.NSMakeSize(width, Math.round(box.size.height * (width / box.size.width)));
+    const img = page.thumbnailOfSizeForBox(size, $.kPDFDisplayBoxMediaBox);
+    const rep = $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);
+    const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
+    const file = outDir + '/page-' + i + '.png';
+    png.writeToFileAtomically(file, true);
+    files.push(file);
+  }
+  return JSON.stringify({ pages: Number(n), files: files });
+}`;
+function createPageRenderer(platform = process.platform) {
+	if (platform !== "darwin") return { async render() {
+		throw new BridgeError("UNSUPPORTED", "render_pages is only available on macOS for now.", { hint: "Use read_document with pages: true to see which page each block is on, or export_pdf with a path for the user to look at." });
+	} };
+	return { async render(pdfBase64, { first, last, widthPx }) {
+		const dir = await mkdtemp(join(tmpdir(), "office-bridge-pages-"));
+		try {
+			const pdf = join(dir, "document.pdf");
+			const script = join(dir, "render.js");
+			await writeFile(pdf, Buffer.from(pdfBase64, "base64"));
+			await writeFile(script, JXA);
+			const { stdout } = await execFileAsync("osascript", [
+				"-l",
+				"JavaScript",
+				script,
+				pdf,
+				dir,
+				String(widthPx),
+				String(first),
+				String(last)
+			], {
+				timeout: RENDER_TIMEOUT_MS,
+				encoding: "utf8"
+			});
+			const out = JSON.parse(stdout.trim());
+			const images = await Promise.all(out.files.map(async (f) => (await readFile(f)).toString("base64")));
+			return {
+				pages: Number(out.pages),
+				images
+			};
+		} catch (e) {
+			if (e instanceof BridgeError) throw e;
+			throw new BridgeError("HOST_ERROR", `Couldn't draw the pages: ${e.message.split("\n")[0]}`);
+		} finally {
+			await rm(dir, {
+				recursive: true,
+				force: true
+			});
+		}
+	} };
+}
 // packages/bridge/dist/daemon/server.js
 const CONTENT_TYPES = {
 	".html": "text/html; charset=utf-8",
@@ -30043,9 +31718,10 @@ async function startDaemon(opts) {
 			files: new NodeFileAccess(),
 			marker: new NodeAutoOpenMarker({
 				addinId: opts.addinId,
-				version: opts.version
+				version: opts.addinVersion ?? opts.version
 			}),
 			word: createWordApp(),
+			renderer: createPageRenderer(),
 			config: opts.config,
 			log: (e, d) => opts.logger.info(e, d)
 		},
@@ -74597,14 +76273,27 @@ async function health(port, timeoutMs = 1500) {
 		return;
 	}
 }
+/** Compares two x.y.z versions: negative when a < b. Pre-release tags are ignored. */
+function compareVersions(a, b) {
+	const parts = (v) => v.split("-")[0].split(".").map((n) => Number.parseInt(n, 10) || 0);
+	const pa = parts(a);
+	const pb = parts(b);
+	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+		const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+		if (d !== 0) return d;
+	}
+	return 0;
+}
 /**
-* Starts the daemon in the background unless it already answers. A daemon from another version
-* (an updated plugin, or the CLI next to it) is restarted, so agents and the panel get this build.
+* Starts the daemon in the background unless it already answers. An older daemon (from before a
+* plugin update) is restarted, so agents and the panel get this build. A newer one is kept: an agent
+* still running an older plugin must not take every other session down to its version (they would
+* replace each other's daemon back and forth, and each restart loses every agent's session).
 */
 async function ensureDaemon() {
 	const { port } = loadConfig();
 	const running = await health(port);
-	if (running?.version === VERSION) return;
+	if (running && compareVersions(running.version, VERSION) >= 0) return;
 	if (running) await stopDaemon();
 	ensureHome();
 	const out = openSync(join(bridgePaths().logs, "daemon.out"), "a");
@@ -74656,7 +76345,8 @@ async function runDaemon() {
 		},
 		logger,
 		version: VERSION,
-		addinId: config.addinId
+		addinId: config.addinId,
+		addinVersion: installedAddinVersion(paths.manifest)
 	});
 	writeFileSync(paths.lock, String(process.pid));
 	const stop = () => void daemon.close();
@@ -74665,6 +76355,14 @@ async function runDaemon() {
 	await daemon.closed;
 	if (existsSync(paths.lock) && readFileSync(paths.lock, "utf8") === String(process.pid)) rmSync(paths.lock);
 	process.exit(0);
+}
+/** The add-in version setup installed in Word (its manifest), which may be older than this build. */
+function installedAddinVersion(manifestPath) {
+	try {
+		return manifestVersion(readFileSync(manifestPath, "utf8"));
+	} catch {
+		return;
+	}
 }
 // packages/bridge/dist/cli/sideload.js
 const WIN_KEY = "HKCU\\Software\\Microsoft\\Office\\16.0\\WEF\\Developer";
@@ -77013,6 +78711,7 @@ function createSetupServer(runSetup, version) {
 	return server;
 }
 // packages/bridge/dist/cli/relay.js
+const INTERNAL = "office-bridge-reinit-";
 /**
 * Relays MCP messages between the agent and the daemon.
 *
@@ -77020,33 +78719,149 @@ function createSetupServer(runSetup, version) {
 * sent before that answer carries no session and the daemon rejects it ("Server not initialized"),
 * so messages that arrive while an initialize is in flight wait for its answer.
 */
-function relayMessages(agent, daemon, log) {
+function relayMessages(agent, first, log, opts = {}) {
+	let daemon = first;
 	let ready = Promise.resolve();
 	const pendingInit = /* @__PURE__ */ new Map();
+	/** The agent's initialize and whether it completed, to replay on a new connection. */
+	let initRequest;
+	let initialized = false;
+	let protocolVersion;
+	/** Requests sent to the daemon and not answered yet, by connection. */
+	const inFlight = /* @__PURE__ */ new Map();
+	let recovering;
+	let reinitCount = 0;
+	const reinitWaiters = /* @__PURE__ */ new Map();
 	const release = (id) => {
 		pendingInit.get(id)?.();
 		pendingInit.delete(id);
 	};
-	const forward = async (msg) => {
+	const fail = (msg, err) => {
+		if ("method" in msg && "id" in msg) {
+			release(msg.id);
+			inFlight.delete(msg.id);
+			agent.send({
+				jsonrpc: "2.0",
+				id: msg.id,
+				error: {
+					code: -32603,
+					message: `Office Bridge daemon unreachable: ${String(err)}. Run: office-bridge status`
+				}
+			});
+		}
+	};
+	const attach = (up) => {
+		up.onmessage = (msg) => {
+			if (!("method" in msg) && "id" in msg && msg.id !== void 0 && msg.id !== null) {
+				const waiter = reinitWaiters.get(msg.id);
+				if (waiter) {
+					reinitWaiters.delete(msg.id);
+					waiter(msg);
+					return;
+				}
+				inFlight.delete(msg.id);
+				if (pendingInit.has(msg.id)) {
+					if ("result" in msg) {
+						const version = msg.result.protocolVersion;
+						if (typeof version === "string") {
+							protocolVersion = version;
+							up.setProtocolVersion(version);
+						}
+						initialized = true;
+					}
+					release(msg.id);
+				}
+			}
+			agent.send(msg);
+		};
+	};
+	/** A new connection, initialized as the agent initialized the old one. True when it worked. */
+	const recover = async () => {
+		if (!opts.reconnect || !initRequest || !initialized) return false;
+		const old = daemon;
 		try {
-			await daemon.send(msg);
-		} catch (err) {
-			log("relay failed:", err);
-			if ("method" in msg && "id" in msg) {
-				release(msg.id);
+			const up = await opts.reconnect();
+			attach(up);
+			const id = `${INTERNAL}${++reinitCount}`;
+			const answered = new Promise((resolve, reject) => {
+				reinitWaiters.set(id, resolve);
+				setTimeout(() => {
+					reinitWaiters.delete(id);
+					reject(/* @__PURE__ */ new Error("the daemon didn't answer initialize"));
+				}, opts.reinitTimeoutMs ?? 1e4);
+			});
+			await up.send({
+				...initRequest,
+				id
+			});
+			const answer = await answered;
+			if (!("result" in answer)) throw new Error("the daemon refused initialize");
+			const version = answer.result.protocolVersion;
+			if (typeof version === "string") up.setProtocolVersion(version);
+			else if (protocolVersion) up.setProtocolVersion(protocolVersion);
+			await up.send({
+				jsonrpc: "2.0",
+				method: "notifications/initialized"
+			});
+			daemon = up;
+			for (const [reqId, conn] of [...inFlight]) {
+				if (conn !== old) continue;
+				inFlight.delete(reqId);
 				agent.send({
 					jsonrpc: "2.0",
-					id: msg.id,
+					id: reqId,
 					error: {
 						code: -32603,
-						message: `Office Bridge daemon unreachable: ${String(err)}. Run: office-bridge status`
+						message: "The Office Bridge daemon restarted while this call was running. Check the document (read_document) before retrying it."
 					}
 				});
 			}
+			old.close?.().catch(() => void 0);
+			log("reconnected to the daemon with a new session");
+			return true;
+		} catch (err) {
+			log("reconnect failed:", err);
+			return false;
+		}
+	};
+	const send = async (msg, via) => {
+		const id = "method" in msg && "id" in msg ? msg.id : void 0;
+		if (id !== void 0) inFlight.set(id, via);
+		try {
+			await via.send(msg);
+		} catch (err) {
+			if (id !== void 0) inFlight.delete(id);
+			throw err;
+		}
+	};
+	const forward = async (msg) => {
+		try {
+			await send(msg, daemon);
+		} catch (err) {
+			if (!("method" in msg && msg.method === "initialize") && opts.reconnect && initialized) {
+				log("daemon connection lost:", err);
+				if (!recovering) recovering = recover().finally(() => {
+					recovering = void 0;
+				});
+				const before = ready;
+				const done = recovering;
+				ready = done.then(() => before).then(() => void 0);
+				if (await done) try {
+					await send(msg, daemon);
+					return;
+				} catch (again) {
+					log("relay failed after reconnecting:", again);
+					fail(msg, again);
+					return;
+				}
+			} else log("relay failed:", err);
+			fail(msg, err);
 		}
 	};
 	agent.onmessage = (msg) => {
 		if ("method" in msg && msg.method === "initialize" && "id" in msg) {
+			initRequest = msg;
+			initialized = false;
 			const before = ready;
 			ready = new Promise((resolve) => pendingInit.set(msg.id, resolve));
 			before.then(() => forward(msg));
@@ -77054,16 +78869,8 @@ function relayMessages(agent, daemon, log) {
 		}
 		ready.then(() => forward(msg));
 	};
-	daemon.onmessage = (msg) => {
-		if (!("method" in msg) && "id" in msg && msg.id !== void 0 && msg.id !== null && pendingInit.has(msg.id)) {
-			if ("result" in msg) {
-				const version = msg.result.protocolVersion;
-				if (typeof version === "string") daemon.setProtocolVersion(version);
-			}
-			release(msg.id);
-		}
-		agent.send(msg);
-	};
+	attach(first);
+	return { upstream: () => daemon };
 }
 // packages/bridge/dist/cli/shim.js
 const log = (...args) => console.error("[office-bridge]", ...args);
@@ -77085,16 +78892,25 @@ async function runShim() {
 	}
 	const { port } = config;
 	await ensureDaemon();
+	const connect = () => {
+		const http = new StreamableHTTPClientTransport(new URL(`https://localhost:${port}/mcp`), {
+			requestInit: { headers: { Authorization: `Bearer ${readOrCreateToken()}` } },
+			fetch: trustedFetch()
+		});
+		http.onerror = (err) => log("daemon connection error:", err.message);
+		return http;
+	};
 	const stdio = new StdioServerTransport();
-	const http = new StreamableHTTPClientTransport(new URL(`https://localhost:${port}/mcp`), {
-		requestInit: { headers: { Authorization: `Bearer ${readOrCreateToken()}` } },
-		fetch: trustedFetch()
-	});
-	relayMessages(stdio, http, log);
-	http.onerror = (err) => log("daemon connection error:", err.message);
+	const http = connect();
+	const relay = relayMessages(stdio, http, log, { reconnect: async () => {
+		await ensureDaemon();
+		const next = connect();
+		await next.start();
+		return next;
+	} });
 	stdio.onerror = (err) => log("stdio error:", err.message);
 	const shutdown = () => {
-		http.close().finally(() => process.exit(0));
+		(relay.upstream().close?.() ?? Promise.resolve()).finally(() => process.exit(0));
 	};
 	stdio.onclose = shutdown;
 	process.stdin.on("end", shutdown);

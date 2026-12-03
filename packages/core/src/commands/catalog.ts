@@ -1,6 +1,7 @@
 import { documentInfo, listDocuments, newDocument, saveDocument } from "./documents.js";
 import { applyEdits, undoLastBatch } from "./edit.js";
-import { exportPdf } from "./export.js";
+import { exportPdf, renderPages } from "./export.js";
+import { find } from "./find.js";
 import { getMetadata, setMetadata } from "./metadata.js";
 import { openDocument } from "./open.js";
 import { listStyles, readDocument } from "./read.js";
@@ -15,12 +16,14 @@ export function createCatalog(): AnyCommand[] {
     newDocument,
     documentInfo,
     readDocument,
+    find,
     listStyles,
     applyEdits,
     undoLastBatch,
     getMetadata,
     setMetadata,
     exportPdf,
+    renderPages,
     saveDocument,
     runOfficeJs,
   ];

@@ -117,6 +117,14 @@ describe("markPackage", () => {
     expect(out["word/webextensions/taskpanes.xml"]!.match(/<wetp:taskpane /g)).toHaveLength(1);
   });
 
+  it("points an existing marker at the installed add-in version: Word ignores any other", () => {
+    const marked = markPackage(pkg(PLAIN), { ...OPTS, version: "0.3.0" }).bytes;
+    expect(read(marked)["word/webextensions/webextension1.xml"]).toContain('version="0.3.0.0"');
+    const { bytes, changed } = markPackage(marked, OPTS);
+    expect(changed).toBe(true);
+    expect(read(bytes)["word/webextensions/webextension1.xml"]).toContain('version="0.1.0.0"');
+  });
+
   it("recognizes our reference whatever the case of the add-in id", () => {
     const out = read(markPackage(pkg(withPane(OPTS.addinId.toUpperCase(), "0")), OPTS).bytes);
     expect(out["word/webextensions/webextension2.xml"]).toBeUndefined();

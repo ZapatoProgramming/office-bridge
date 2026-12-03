@@ -3,7 +3,7 @@ import { requireCapability } from "../kernel/capabilities.js";
 import { BridgeError } from "../kernel/errors.js";
 import type { DocEntry } from "../kernel/registry.js";
 import { ContentMode, DocId } from "../hosts/word/model.js";
-import { defineCommand, isCloudUrl, requireAbsolute } from "./types.js";
+import { defineCommand, isAbsolutePath, isCloudUrl, requireAbsolute } from "./types.js";
 
 function summary(e: DocEntry) {
   return {
@@ -130,11 +130,51 @@ export const saveDocument = defineCommand({
   name: "save_document",
   description:
     "Save the document in Word (same as the user pressing Save). Only call this when the user asks. " +
-    "A never-saved document shows Word's Save dialog.",
-  input: z.object({ doc: DocId.optional() }),
+    "With path (an absolute .docx path) it does Save As: Word saves the document there and keeps editing that " +
+    "file; an existing file is only replaced with overwrite: true. Without path, a never-saved document shows " +
+    "Word's Save dialog, with `name` as the suggested file name when given.",
+  input: z.object({
+    doc: DocId.optional(),
+    path: z.string().optional().describe("Save As: absolute path of the .docx to save to"),
+    overwrite: z.boolean().default(false),
+    name: z.string().min(1).optional().describe("Without path: file name (no extension) for a never-saved document"),
+  }),
   async run(ctx, input) {
     const entry = ctx.registry.resolve(input.doc);
-    await ctx.registry.enqueue(entry, () => entry.host.save());
-    return { doc: entry.id, saved: true };
+    if (input.path === undefined) {
+      const req = input.name !== undefined ? { name: input.name.replace(/\.docx$/i, "") } : {};
+      await ctx.registry.enqueue(entry, () => entry.host.save(req));
+      return { doc: entry.id, saved: true };
+    }
+
+    requireAbsolute(input.path, "path");
+    if (/^[\\/]{2}/.test(input.path)) throw new BridgeError("INVALID_OP", "path must be a local file, not a network path.");
+    if (!/\.docx$/i.test(input.path)) throw new BridgeError("INVALID_OP", "path must end in .docx.");
+    const dest = await ctx.word.canonical(input.path);
+    const current = entry.hello.url;
+    const same = isAbsolutePath(current) && (await ctx.word.canonical(current)) === dest;
+    if (same) {
+      await ctx.registry.enqueue(entry, () => entry.host.save({}));
+      return { doc: entry.id, saved: true, path: input.path };
+    }
+    if (!input.overwrite && (await ctx.files.exists(input.path))) {
+      throw new BridgeError("INVALID_OP", `${input.path} already exists.`, {
+        hint: "Ask the user before replacing it, then pass overwrite: true.",
+      });
+    }
+    if ((await ctx.word.openState(input.path)) !== "closed") {
+      throw new BridgeError("INVALID_OP", `${input.path} is open in Word; Word can't save another document over it.`);
+    }
+    await ctx.registry.enqueue(entry, () =>
+      ctx.word.saveAs({ path: isAbsolutePath(current) ? current : "", name: entry.hello.title }, input.path!),
+    );
+    // Word now edits the new file: refresh what list_documents reports.
+    try {
+      const info = await entry.host.info();
+      entry.hello = { ...entry.hello, url: info.url, title: info.title };
+    } catch {
+      entry.hello = { ...entry.hello, url: input.path, title: input.path.split(/[\\/]/).pop() ?? input.path };
+    }
+    return { doc: entry.id, saved: true, path: input.path };
   },
 });

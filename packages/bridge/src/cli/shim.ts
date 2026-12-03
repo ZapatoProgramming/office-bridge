@@ -35,18 +35,31 @@ export async function runShim(): Promise<void> {
   const { port } = config;
   await ensureDaemon();
 
+  const connect = () => {
+    const http = new StreamableHTTPClientTransport(new URL(`https://localhost:${port}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${readOrCreateToken()}` } },
+      fetch: trustedFetch(),
+    });
+    http.onerror = (err) => log("daemon connection error:", err.message);
+    return http;
+  };
   const stdio = new StdioServerTransport();
-  const http = new StreamableHTTPClientTransport(new URL(`https://localhost:${port}/mcp`), {
-    requestInit: { headers: { Authorization: `Bearer ${readOrCreateToken()}` } },
-    fetch: trustedFetch(),
+  const http = connect();
+  // The daemon can restart under a long session (an update, another agent starting a newer one):
+  // start it again if needed and carry on with a new MCP session.
+  const relay = relayMessages(stdio, http, log, {
+    reconnect: async () => {
+      await ensureDaemon();
+      const next = connect();
+      await next.start();
+      return next;
+    },
   });
-  relayMessages(stdio, http, log);
 
-  http.onerror = (err) => log("daemon connection error:", err.message);
   stdio.onerror = (err) => log("stdio error:", err.message);
 
   const shutdown = () => {
-    void http.close().finally(() => process.exit(0));
+    void (relay.upstream().close?.() ?? Promise.resolve()).finally(() => process.exit(0));
   };
   stdio.onclose = shutdown;
   process.stdin.on("end", shutdown);

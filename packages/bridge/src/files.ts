@@ -14,6 +14,11 @@ export class NodeFileAccess implements FileAccess {
     }
   }
 
+  async exists(absPath: string): Promise<boolean> {
+    requireAbsolute(absPath);
+    return existsSync(absPath);
+  }
+
   async writeBase64(absPath: string, b64: string, opts: { overwrite: boolean }): Promise<void> {
     requireAbsolute(absPath);
     if (!opts.overwrite && existsSync(absPath)) {

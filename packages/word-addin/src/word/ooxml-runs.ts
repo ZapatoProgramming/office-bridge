@@ -1,4 +1,5 @@
-import { mergeRuns, type Run } from "@office-bridge/core";
+import { M_NS, mergeRuns, type Align, type ReadCell, type Run } from "@office-bridge/core";
+import { ommlToLatex } from "./omml.js";
 import { descendantsNS, firstDescendantNS } from "./xml-dom.js";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -11,14 +12,105 @@ const RELS = "http://schemas.openxmlformats.org/package/2006/relationships";
  * Office.js exposes no "runs", so this is the only way to read bold/italic/links per span.
  */
 export function ooxmlToRuns(xml: string): Run[] {
+  return ooxmlParagraph(xml).runs;
+}
+
+export interface ParagraphContent {
+  runs: Run[];
+  /** Set when the paragraph is a display equation and nothing else. */
+  equation?: { latex: string; align?: Align };
+}
+
+/** Runs of the first paragraph; equations come back as runs with math: true (LaTeX). */
+export function ooxmlParagraph(xml: string): ParagraphContent {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   const links = relationshipTargets(doc);
   const root = documentPart(doc);
-  const out: Run[] = [];
   const first = firstDescendantNS(root, W, "p");
-  if (!first) return [];
+  if (!first) return { runs: [] };
+  const out: Run[] = [];
   walk(first, undefined, links, out);
-  return mergeRuns(out);
+  const runs = mergeRuns(out);
+  const para = displayEquation(first, runs);
+  return para ? { runs, equation: para } : { runs };
+}
+
+/** A paragraph holding only an m:oMathPara (blank text around it aside) is a display equation. */
+function displayEquation(p: Element, runs: Run[]): ParagraphContent["equation"] {
+  let mathPara: Element | undefined;
+  for (let c = p.firstElementChild; c; c = c.nextElementSibling) {
+    if (c.namespaceURI === M_NS && c.localName === "oMathPara") mathPara = mathPara ?? c;
+  }
+  if (!mathPara || runs.some((r) => !r.math && r.text.trim() !== "")) return undefined;
+  const latex = runs.filter((r) => r.math).map((r) => r.text).join(" \\\\ ");
+  const jcEl = firstDescendantNS(mathPara, M_NS, "jc");
+  const jc = jcEl ? (jcEl.getAttributeNS(M_NS, "val") ?? jcEl.getAttribute("m:val")) : null;
+  const align: Align | undefined = jc === "left" ? "left" : jc === "right" ? "right" : undefined;
+  return align ? { latex, align } : { latex };
+}
+
+/**
+ * Cells of the first table, row by row: text (paragraphs joined by newlines), formatted runs when
+ * there is inline formatting, shading and alignment. Nested tables are left out.
+ */
+export function ooxmlTableCells(xml: string): ReadCell[][] {
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const links = relationshipTargets(doc);
+  const tbl = firstDescendantNS(documentPart(doc), W, "tbl");
+  if (!tbl) return [];
+  return children(tbl, "tr").map((tr) =>
+    children(tr, "tc").map((tc) => {
+      const runs: Run[] = [];
+      let align: Align | undefined;
+      children(tc, "p").forEach((p, i) => {
+        if (i > 0) runs.push({ text: "\n" });
+        walk(p, undefined, links, runs);
+        if (i === 0) align = paragraphAlign(p);
+      });
+      const merged = mergeRuns(runs);
+      const cell: ReadCell = { text: merged.map((r) => r.text).join("") };
+      if (merged.some((r) => Object.keys(r).length > 1)) cell.runs = merged;
+      const tcPr = child(tc, "tcPr");
+      const shd = tcPr ? child(tcPr, "shd") : undefined;
+      const fill = shd ? (shd.getAttributeNS(W, "fill") ?? shd.getAttribute("w:fill")) : null;
+      if (fill && fill !== "auto" && /^[0-9A-Fa-f]{6}$/.test(fill)) cell.fill = `#${fill.toUpperCase()}`;
+      if (align && align !== "left") cell.align = align;
+      return cell;
+    }),
+  );
+}
+
+function paragraphAlign(p: Element): Align | undefined {
+  const pPr = child(p, "pPr");
+  const jc = pPr ? child(pPr, "jc") : undefined;
+  switch (jc ? val(jc) : undefined) {
+    case "center":
+      return "center";
+    case "right":
+    case "end":
+      return "right";
+    case "both":
+    case "distribute":
+      return "justify";
+    case "left":
+    case "start":
+      return "left";
+    default:
+      return undefined;
+  }
+}
+
+function children(el: Element, name: string): Element[] {
+  const out: Element[] = [];
+  for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
+    if (c.namespaceURI === W && c.localName === name) out.push(c);
+    // Rows and cells can sit inside content controls or custom XML wrappers.
+    else if (c.namespaceURI === W && (c.localName === "sdt" || c.localName === "customXml")) {
+      const content = c.localName === "sdt" ? child(c, "sdtContent") : c;
+      if (content) out.push(...children(content, name));
+    }
+  }
+  return out;
 }
 
 function documentPart(doc: Document): Element {
@@ -42,6 +134,11 @@ function relationshipTargets(doc: Document): Map<string, string> {
 
 function walk(node: Element, link: string | undefined, links: Map<string, string>, out: Run[]): void {
   for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+    if (child.namespaceURI === M_NS && (child.localName === "oMath" || child.localName === "oMathPara")) {
+      const latex = ommlToLatex(child).trim();
+      if (latex) out.push({ text: latex, math: true });
+      continue;
+    }
     if (child.namespaceURI !== W) continue;
     if (child.localName === "r") out.push(readRun(child, link));
     else if (child.localName === "hyperlink") {

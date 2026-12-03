@@ -8,5 +8,7 @@ export function detectCapabilities(isSetSupported: (name: string, version: strin
     pdf: isSetSupported("PdfFile", "1.1"),
     hiddenDocument: isSetSupported("WordApiHiddenDocument", "1.3"),
     insertFile: isSetSupported("WordApi", "1.5"),
+    fontReset: isSetSupported("WordApiDesktop", "1.3"),
+    activate: isSetSupported("WordApiDesktop", "1.4"),
   };
 }

@@ -1,5 +1,7 @@
 import { BridgeError } from "../../kernel/errors.js";
-import { BUILT_IN_STYLE_RE, type Op, type StyleInfo, type WriteBlock } from "./model.js";
+import { latexToOmml, normalizeOmml } from "./math.js";
+import { contentToRuns } from "./md.js";
+import { BUILT_IN_STYLE_RE, type Content, type Op, type StyleInfo, type WriteBlock } from "./model.js";
 
 /**
  * Semantic checks a schema can't express. Runs before anything touches the document,
@@ -16,8 +18,34 @@ export function validateBatch(ops: readonly Op[], styles: readonly StyleInfo[]):
     });
   };
 
+  /** Equations are converted up front, so a typo fails the batch before anything changes. */
+  const checkMath = (op: number, latex: string) => {
+    try {
+      latexToOmml(latex);
+    } catch (e) {
+      const err = e as BridgeError;
+      throw new BridgeError("INVALID_OP", `op ${op}: ${err.message}`, { hint: err.hint, details: { op, latex } });
+    }
+  };
+  const checkContent = (c: Content, op: number) => {
+    for (const r of contentToRuns(c)) if (r.math) checkMath(op, r.text);
+  };
+
   const checkBlocks = (blocks: readonly WriteBlock[], op: number) => {
     for (const b of blocks) {
+      if (b.type === "equation") {
+        if (b.latex !== undefined) checkMath(op, b.latex);
+        else {
+          try {
+            normalizeOmml(b.omml!);
+          } catch (e) {
+            throw new BridgeError("INVALID_OP", `op ${op}: ${(e as Error).message}`, { details: { op } });
+          }
+        }
+        continue;
+      }
+      if (b.type === "table") b.rows.forEach((row) => row.forEach((cell) => checkContent(cell, op)));
+      else if ("text" in b || "runs" in b || "md" in b) checkContent(b as Content, op);
       if ("style" in b) checkStyle(b.style, op);
       const runsList =
         b.type === "table"
@@ -43,11 +71,26 @@ export function validateBatch(ops: readonly Op[], styles: readonly StyleInfo[]):
         checkBlocks(o.blocks, i);
         break;
       }
+      case "copy":
+      case "move": {
+        const byIds = o.ids !== undefined;
+        const byRange = o.from !== undefined || o.to !== undefined;
+        if (byIds === byRange) invalid(i, `${o.op} takes either ids or a from/to range.`);
+        if (byRange && (o.from === undefined || o.to === undefined)) invalid(i, `a ${o.op} range needs both from and to.`);
+        const relative = o.position === "before" || o.position === "after";
+        if (relative && !o.anchor) invalid(i, `position "${o.position}" needs an anchor block id.`);
+        if (!relative && o.anchor) invalid(i, `position "${o.position}" takes no anchor; use container instead.`);
+        if (relative && o.container) invalid(i, "container is only valid with position start or end.");
+        const moved = new Set(o.ids ?? [o.from!, o.to!]);
+        if (o.op === "move" && o.anchor && moved.has(o.anchor)) invalid(i, "a block can't be moved next to itself.");
+        break;
+      }
       case "update": {
         const changes = [o.style, o.align, o.text, o.runs, o.md].some((v) => v !== undefined);
         if (!changes) invalid(i, "update needs at least one of style, align, text, runs or md.");
         checkStyle(o.style, i);
         for (const r of o.runs ?? []) checkStyle(r.char_style, i);
+        checkContent(o, i);
         break;
       }
       case "update_table": {
@@ -60,6 +103,7 @@ export function validateBatch(ops: readonly Op[], styles: readonly StyleInfo[]):
         }
         const cells = [...(o.rows ?? []).flat(), ...(o.cells ?? [])];
         for (const c of cells) for (const r of c.runs ?? []) checkStyle(r.char_style, i);
+        for (const c of cells) checkContent(c, i);
         break;
       }
       case "replace":

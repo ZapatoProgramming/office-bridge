@@ -1,6 +1,6 @@
 {
   "name": "@office-bridge/core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Host-neutral domain for Office Bridge: document model, operations, use cases, ports and RPC.",
   "type": "module",
   "main": "./dist/index.js",

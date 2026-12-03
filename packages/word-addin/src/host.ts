@@ -30,6 +30,14 @@ export function createWordHost(state: WordState): DocumentHost {
       });
     },
     exportPdf: async () => {
+      // Word for Mac renders the PDF from its front window: bring this document's window there first.
+      if (state.caps.activate) {
+        await Word.run(async (ctx) => {
+          ctx.document.activate();
+          await ctx.sync();
+        }).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 400));
+      }
       const base64 = await exportPdfBase64();
       let pages: number | undefined;
       if (state.caps.pages) pages = await Word.run((ctx) => pageCount(ctx)).catch(() => undefined);
@@ -38,12 +46,22 @@ export function createWordHost(state: WordState): DocumentHost {
     getMetadata: () => Word.run((ctx) => getMetadata(ctx)),
     setMetadata: (key, value) => Word.run((ctx) => setMetadata(ctx, state, key, value)),
     clearMetadata: () => Word.run((ctx) => clearMetadata(ctx)),
-    save: () =>
+    save: (req) =>
       Word.run(async (ctx) => {
-        ctx.document.save();
+        // The name only reaches Word's dialog for a document never saved (WordApi 1.5).
+        if (req?.name && state.caps.insertFile) ctx.document.save(Word.SaveBehavior.save, req.name);
+        else ctx.document.save();
         await ctx.sync();
       }),
-    runScript: (code) => runScript(code),
+    runScript: async (code) => {
+      // What the script changes is the agent's doing, not the user's: no STALE_BLOCK afterwards.
+      state.own.begin();
+      try {
+        return await runScript(code);
+      } finally {
+        state.own.end();
+      }
+    },
     createDocument: (req) => createDocument(req),
     loadBase: (req) => loadBase(req),
   };

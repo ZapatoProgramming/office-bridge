@@ -5,8 +5,10 @@ export const CODE_FONT = "Consolas";
 type Fmt = Omit<Run, "text">;
 
 /**
- * Minimal inline Markdown → runs. Supports **bold**, *italic*, `code`, [text](url) and backslash escapes.
- * Anything that doesn't form a closed construct stays literal, so no character is ever dropped.
+ * Minimal inline Markdown → runs. Supports **bold**, *italic*, `code`, [text](url), $math$ (LaTeX, as an
+ * inline equation) and backslash escapes. Anything that doesn't form a closed construct stays literal,
+ * so no character is ever dropped. Math follows pandoc's rule so prices stay text: the opening $ needs
+ * a non-space after it, the closing one a non-space before it and no digit after it ($5 and $10).
  */
 export function parseInlineMd(md: string): Run[] {
   const out: Run[] = [];
@@ -35,6 +37,19 @@ function parseRange(s: string, start: number, end: number, fmt: Fmt, out: Run[])
     if (c === "\\" && i + 1 < end) {
       buf += s[i + 1];
       i += 2;
+      continue;
+    }
+
+    if (c === "$") {
+      const close = mathClose(s, i, end);
+      if (close !== -1) {
+        flush();
+        out.push({ text: s.slice(i + 1, close), math: true });
+        i = close + 1;
+        continue;
+      }
+      buf += c;
+      i += 1;
       continue;
     }
 
@@ -107,6 +122,11 @@ function findClose(s: string, marker: "**" | "*", from: number, end: number): nu
       j = close === -1 ? j + 1 : close + 1;
       continue;
     }
+    if (c === "$") {
+      const close = mathClose(s, j, end);
+      j = close === -1 ? j + 1 : close + 1;
+      continue;
+    }
     if (marker === "**") {
       if (s.startsWith("**", j) && j + 1 < end) return j;
       j += 1;
@@ -119,6 +139,23 @@ function findClose(s: string, marker: "**" | "*", from: number, end: number): nu
     }
     if (c === "*") return j;
     j += 1;
+  }
+  return -1;
+}
+
+/** Index of the $ closing an inline equation opened at `at`, or -1 when it isn't one. */
+function mathClose(s: string, at: number, end: number): number {
+  const first = s[at + 1];
+  if (first === undefined || at + 1 >= end || /\s/.test(first) || first === "$") return -1;
+  for (let j = at + 1; j < end; j++) {
+    if (s[j] === "\\") {
+      j++;
+      continue;
+    }
+    if (s[j] === "$") {
+      if (/\s/.test(s[j - 1]!) || /[0-9]/.test(s[j + 1] ?? "")) continue;
+      return j;
+    }
   }
   return -1;
 }
@@ -158,7 +195,8 @@ export function mergeRuns(runs: Run[]): Run[] {
   for (const r of runs) {
     if (!r.text) continue;
     const last = out[out.length - 1];
-    if (last && sameFormat(last, r)) last.text += r.text;
+    // Two equations side by side stay two equations.
+    if (last && !r.math && sameFormat(last, r)) last.text += r.text;
     else out.push({ ...r });
   }
   return out;
