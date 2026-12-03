@@ -17,7 +17,14 @@ The user has Word open and watches every change appear as you make it. You work 
 
 0. If the only Office Bridge tool is `setup`, it isn't set up on this computer yet. Tell the user it
    will trust a local certificate (their system asks them to confirm) and install the Word add-in,
-   call `setup`, and pass on the steps it returns.
+   call `setup`, and pass on the steps it returns. In Codex, check the saved mode with the
+   read-only CLI command below first. Preserve a saved choice unless the user requests a change;
+   if no choice is saved, offer the optional one-time
+   choice **“Autorizar automáticamente Office Bridge”** in the user's language: it authorizes
+   this plugin's current and future tools, subject to Codex policy. Pass `codex_auto_approve: true`
+   only if the user chooses automatic approval, `false` if they choose to ask, or omit it to
+   preserve the current permissions. A request to install or edit is not consent to auto-approve.
+   Do not ask again if the user already made this choice in the conversation.
 1. `list_documents`.
    - None connected: if the user named or pointed to a local `.docx`, call `open_document` with
      its absolute path. It opens the file in Word with the panel connected (the first time, macOS
@@ -34,6 +41,26 @@ The user has Word open and watches every change appear as you make it. You work 
    only on small ranges.
 3. Ids such as `p12` or `t3` last for the current Word session. After Word reopens the document,
    read again.
+
+## Office Bridge permissions in Codex
+
+For a user request to inspect or change this plugin's Codex permissions, use the bundled CLI
+(this is a settings task, not document editing). In the installed plugin, the script is
+`../../server/office-bridge.mjs` relative to this skill's directory. Resolve the actual installed
+path; for a standalone copy of these instructions, locate the user's Office Bridge checkout.
+
+- Inspect: `node /absolute/path/to/server/office-bridge.mjs codex-approval status`.
+- Enable **Autorizar automáticamente Office Bridge**, only on an explicit user choice:
+  `node /absolute/path/to/server/office-bridge.mjs codex-approval approve`.
+- Return to **preguntar**, on request:
+  `node /absolute/path/to/server/office-bridge.mjs codex-approval prompt`.
+
+Run from the user's project so the diagnostic includes that project's configuration layers.
+Pass on the saved/effective modes, any overriding policy or per-tool exception, and the instruction
+to start a new Codex session (restart the desktop app if open). If Codex cannot inspect a policy,
+say that it could not be verified. Do not claim this changes an already-running conversation.
+These commands modify only `plugins."office-bridge@office-bridge".mcp_servers.office.default_tools_approval_mode`.
+Never change global approvals, sandbox settings or other plugins to remove a confirmation.
 
 ## Writing style
 

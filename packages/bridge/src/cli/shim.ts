@@ -27,7 +27,9 @@ export async function runShim(): Promise<void> {
   if (setupNeeded(state)) {
     // Not set up yet: offer the agent a setup tool instead of Word tools that couldn't work.
     log("not set up on this computer; serving the setup tool");
-    await createSetupServer((say) => setup([], say), VERSION).connect(new StdioServerTransport());
+    await createSetupServer((say, autoApprove) => setup(
+      autoApprove === undefined ? [] : ["--codex-approval", autoApprove ? "approve" : "prompt"], say,
+    ), VERSION).connect(new StdioServerTransport());
     return;
   }
   const { port } = config;

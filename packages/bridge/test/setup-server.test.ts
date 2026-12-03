@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { createSetupServer, setupNeeded } from "../src/cli/setup-server.js";
 
-async function connect(runSetup: (say: (line: string) => void) => Promise<void>) {
+async function connect(runSetup: (say: (line: string) => void, autoApprove?: boolean) => Promise<void>) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createSetupServer(runSetup, "9.9.9").connect(serverSide);
   const client = new Client({ name: "test", version: "1" });
@@ -25,6 +25,27 @@ describe("setupNeeded", () => {
 });
 
 describe("setup MCP server", () => {
+  it.each([undefined, false, true])("passes the optional approval choice without inferring consent: %s", async (choice) => {
+    let received: boolean | undefined = undefined;
+    let called = false;
+    const client = await connect(async (_say, autoApprove) => { received = autoApprove; called = true; });
+    const res = await client.callTool({ name: "setup", arguments: choice === undefined ? {} : { codex_auto_approve: choice } });
+    expect(res.isError).toBeFalsy();
+    expect(called).toBe(true);
+    expect(received).toBe(choice);
+    expect(client.getInstructions()).toContain("explicitly chooses");
+    await client.close();
+  });
+
+  it("rejects non-boolean approval choices without running setup", async () => {
+    let called = false;
+    const client = await connect(async () => { called = true; });
+    const res = await client.callTool({ name: "setup", arguments: { codex_auto_approve: "true" } });
+    expect(res.isError).toBe(true);
+    expect(called).toBe(false);
+    await client.close();
+  });
+
   it("offers only the setup tool, and says why in its instructions", async () => {
     const client = await connect(async () => {});
     const { tools } = await client.listTools();

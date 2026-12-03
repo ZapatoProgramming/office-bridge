@@ -35,7 +35,7 @@ overwrite text you're typing.
 
 ## Install in Codex
 
-Use a recent Codex CLI (tested with `0.172.0`). Run these commands in your terminal:
+Use a recent Codex CLI (tested with `0.173.0`). Run these commands in your terminal:
 
 ```sh
 codex plugin marketplace add ZapatoProgramming/office-bridge --ref main
@@ -47,7 +47,9 @@ configuration is needed.
 
 1. Start a new Codex session (restart the desktop app if it was open) and ask: **"Set up Office
    Bridge."** On first setup, your system asks you to trust the local HTTPS certificate, then
-   Office Bridge installs the Word add-in.
+   Office Bridge installs the Word add-in. The agent also offers **“Autorizar automáticamente
+   Office Bridge”** (automatically authorize Office Bridge): an optional, one-time choice for all
+   the plugin's current and future tools. Leaving it unanswered preserves your existing permissions.
 2. Quit Word completely and open it again.
 3. Start a new Codex session and ask it to open a local Word document. In the CLI, `/mcp` shows
    the `office` tools.
@@ -63,6 +65,47 @@ To check the installation:
 ```sh
 codex plugin list --marketplace office-bridge
 ```
+
+### Office Bridge approval mode in Codex
+
+Choosing automatic approval saves this server-level preference in `~/.codex/config.toml`
+(or `$CODEX_HOME/config.toml` when configured):
+
+```toml
+[plugins."office-bridge@office-bridge".mcp_servers.office]
+default_tools_approval_mode = "approve"
+```
+
+New tools inherit the same preference. Choosing **preguntar** (ask) saves `"prompt"` instead.
+This changes only Office Bridge: general approval policies, sandbox settings, other plugins and
+existing per-tool exceptions are preserved. Exceptions are shown in the status output because
+they take precedence over the server default. Codex's `"auto"` value means it decides from each
+tool's annotations; it is **not** the unconditional automatic approval provided by `"approve"`.
+
+After installation, ask your agent to **“Show Office Bridge's Codex approval mode”**, **“Automatically
+authorize Office Bridge in Codex”**, or **“Make Office Bridge ask for approval again in Codex.”**
+The bundled skill explains how to run these commands from the installed plugin:
+
+```sh
+node /path/to/office-bridge.mjs codex-approval status
+node /path/to/office-bridge.mjs codex-approval approve
+node /path/to/office-bridge.mjs codex-approval prompt
+```
+
+For terminal setup, `setup` offers the choice interactively when it finds a Codex configuration
+without a saved server preference. For scripted setup, pass `--codex-approval approve` or
+`--codex-approval prompt` explicitly; without the flag, a non-interactive install changes no Codex
+permissions. A saved choice is kept on subsequent setup runs. These commands require `codex` on
+PATH and do not require reinstalling the Word add-in. Start a new Codex session after changing the
+mode; restart the desktop app if open.
+
+Status shows both the saved preference and the effective CLI configuration for the current
+directory. It identifies overriding project/managed layers and per-tool exceptions, and queries
+Codex's managed requirements to explain additional restrictions. If that query is unavailable, it
+says so. It cannot inspect overrides exclusive to an existing conversation or desktop app session;
+if prompts remain there, check that session's active policy or contact the administrator. Managed
+requirements cannot be bypassed by this setting. This option applies to the native plugin
+installation, not a manually registered `[mcp_servers.office]` server.
 
 ## Install for other agents
 
@@ -124,7 +167,10 @@ installed from source.
 | Command | What it does |
 |---|---|
 | `setup` | Installs or repairs the certificate and the add-in |
-| `status` | Shows the state of the daemon, the certificate and the add-in |
+| `setup --codex-approval approve` | Installs the add-in and explicitly enables automatic Office Bridge approvals in Codex |
+| `status` | Shows the daemon, certificate, add-in and Codex approval mode |
+| `codex-approval status` | Shows the saved/effective Office Bridge approval mode and Codex policy diagnostics |
+| `codex-approval approve` / `codex-approval prompt` | Switches between automatic approval and asking, for Office Bridge only |
 | `start` / `stop` | Starts or stops the background daemon (agents start it on their own) |
 | `uninstall` | Removes the add-in, the certificate and `~/.office-bridge` |
 
@@ -139,6 +185,9 @@ installed from source.
 - **The agent can't start the server.** It needs `node` on the PATH it was launched with. If you use
   nvm, start the agent from a terminal, or use the full path that `which node` prints.
 - **Logs** are in `~/.office-bridge/logs/`.
+- **Codex still asks for approvals.** Run `codex-approval status` from the relevant project, then
+  restart Codex after any mode change. The output explains managed restrictions and tool-specific
+  exceptions. General command/sandbox confirmations are separate from this plugin's tool approvals.
 
 ## Security
 

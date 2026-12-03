@@ -13,6 +13,8 @@ import { ServerResponse } from "node:http";
 import { Http2ServerRequest, constants as constants$1 } from "node:http2";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline/promises";
+import { createInterface as createInterface$1 } from "node:readline";
 import process$1 from "node:process";
 // \0rolldown/runtime.js
 var __create = Object.create;
@@ -6107,7 +6109,7 @@ const ZodObject$1 = /*@__PURE__*/ $constructor("ZodObject", (inst, def) => {
 		return required(ZodNonOptional, this, args[0]);
 	}
 });
-function object$1(shape, params) {
+function object$2(shape, params) {
 	const def = {
 		type: "object",
 		shape: shape ?? {},
@@ -6442,7 +6444,7 @@ function number(params) {
 	return /* @__PURE__ */ _coercedNumber(ZodNumber$1, params);
 }
 // packages/core/dist/hosts/word/model.js
-const Run = object$1({
+const Run = object$2({
 	text: string(),
 	bold: boolean().optional(),
 	italic: boolean().optional(),
@@ -6475,19 +6477,19 @@ const Align = _enum([
 	"justify"
 ]);
 const Container = string().regex(/^(body|(header|footer):\d+:(primary|first|even))$/, "Use body, header:<section>:<primary|first|even> or footer:…");
-const HeadingBlock = object$1({
+const HeadingBlock = object$2({
 	type: literal("heading"),
 	level: number$1().int().min(1).max(9),
 	style: string().optional().describe("Defaults to the built-in Heading <level> style"),
 	...contentFields
 }).strict().refine(exactlyOne, EXACTLY_ONE_MSG);
-const ParagraphBlock = object$1({
+const ParagraphBlock = object$2({
 	type: literal("paragraph"),
 	style: string().optional(),
 	align: Align.optional(),
 	...contentFields
 }).strict().refine(exactlyOne, EXACTLY_ONE_MSG);
-const ListItemBlock = object$1({
+const ListItemBlock = object$2({
 	type: literal("list_item"),
 	kind: _enum(["bullet", "number"]),
 	level: number$1().int().min(0).max(8).default(0),
@@ -6499,35 +6501,35 @@ const cellFields = {
 	fill: string().regex(/^#?[0-9a-fA-F]{6}$/).optional().describe("Cell shading, hex"),
 	align: Align.optional()
 };
-const Cell = object$1(cellFields).strict().refine(atMostOne, "Give at most one of text, runs or md");
-const CellEdit = object$1({
+const Cell = object$2(cellFields).strict().refine(atMostOne, "Give at most one of text, runs or md");
+const CellEdit = object$2({
 	row: number$1().int().min(0).describe("0-based row"),
 	col: number$1().int().min(0).describe("0-based column"),
 	...cellFields
 }).strict().refine(atMostOne, "Give at most one of text, runs or md");
-const TableBlock = object$1({
+const TableBlock = object$2({
 	type: literal("table"),
 	rows: array(array(Cell).min(1)).min(1),
 	header_rows: number$1().int().min(0).optional(),
 	style: string().optional().describe("Table style name"),
 	widths: array(number$1().positive()).optional().describe("Column widths in points")
 }).strict();
-const ImageSource = union([object$1({ path: string().describe("Absolute path to a local image") }).strict(), object$1({ base64: string() }).strict()]);
+const ImageSource = union([object$2({ path: string().describe("Absolute path to a local image") }).strict(), object$2({ base64: string() }).strict()]);
 const WriteBlock = discriminatedUnion("type", [
 	HeadingBlock,
 	ParagraphBlock,
 	ListItemBlock,
 	TableBlock,
-	object$1({
+	object$2({
 		type: literal("image"),
 		source: ImageSource,
 		width_pt: number$1().positive().optional(),
 		alt_text: string()
 	}).strict(),
-	object$1({ type: literal("page_break") }).strict()
+	object$2({ type: literal("page_break") }).strict()
 ]);
 const force = boolean().optional().describe("Overwrite even if the user edited the block since your last read");
-const InsertOp = object$1({
+const InsertOp = object$2({
 	op: literal("insert"),
 	position: _enum([
 		"before",
@@ -6539,7 +6541,7 @@ const InsertOp = object$1({
 	container: Container.optional().describe("For start/end; defaults to body"),
 	blocks: array(WriteBlock).min(1)
 }).strict();
-const UpdateOp = object$1({
+const UpdateOp = object$2({
 	op: literal("update"),
 	id: string(),
 	style: string().optional(),
@@ -6547,24 +6549,24 @@ const UpdateOp = object$1({
 	...contentFields,
 	force
 }).strict().refine(atMostOne, "Give at most one of text, runs or md");
-const ReplaceOp = object$1({
+const ReplaceOp = object$2({
 	op: literal("replace"),
 	id: string(),
 	blocks: array(WriteBlock).min(1),
 	force
 }).strict();
-const DeleteOp = object$1({
+const DeleteOp = object$2({
 	op: literal("delete"),
 	ids: array(string()).min(1).optional(),
 	from: string().optional(),
 	to: string().optional(),
 	force
 }).strict();
-const FindReplaceOp = object$1({
+const FindReplaceOp = object$2({
 	op: literal("find_replace"),
 	find: string().min(1),
 	replace: string(),
-	scope: object$1({
+	scope: object$2({
 		from: string(),
 		to: string()
 	}).strict().optional(),
@@ -6576,7 +6578,7 @@ const FindReplaceOp = object$1({
 const Op = discriminatedUnion("op", [
 	InsertOp,
 	UpdateOp,
-	object$1({
+	object$2({
 		op: literal("update_table"),
 		id: string().describe("Table id (t<n>)"),
 		rows: array(array(Cell).min(1)).min(1).optional().describe("The whole table, as read_document returns it. Rows and columns are added or removed at the end to match. A cell with the same text, or with no text/runs/md, keeps its content and formatting"),
@@ -6589,13 +6591,13 @@ const Op = discriminatedUnion("op", [
 	FindReplaceOp
 ]);
 const DocId = string().describe("Document id from list_documents (optional when only one is connected)");
-const ApplyEditsInput = object$1({
+const ApplyEditsInput = object$2({
 	doc: DocId.optional(),
 	ops: array(Op).min(1).max(200),
 	follow: boolean().default(true).describe("Scroll Word to the last edited block, unless the user is active"),
 	on_error: _enum(["rollback", "stop"]).default("rollback").describe("rollback: undo the partial batch on failure; stop: keep what was applied")
 });
-const ReadDocumentInput = object$1({
+const ReadDocumentInput = object$2({
 	doc: DocId.optional(),
 	container: Container.default("body"),
 	detail: _enum([
@@ -6745,7 +6747,7 @@ function summary(e) {
 const listDocuments = defineCommand({
 	name: "list_documents",
 	description: "List the Word documents currently open with the Office Bridge panel connected. Call this first. `cloud: true` means the file lives in OneDrive/SharePoint and AutoSave may save every change immediately.",
-	input: object$1({}),
+	input: object$2({}),
 	async run(ctx) {
 		const documents = ctx.registry.list().map(summary);
 		return documents.length ? { documents } : {
@@ -6757,7 +6759,7 @@ const listDocuments = defineCommand({
 const documentInfo = defineCommand({
 	name: "document_info",
 	description: "Facts about one document: title, path, unsaved changes, page count (when supported), sections, which headers/footers have content, capabilities and agent metadata keys.",
-	input: object$1({ doc: DocId.optional() }),
+	input: object$2({ doc: DocId.optional() }),
 	async run(ctx, input) {
 		const entry = ctx.registry.resolve(input.doc);
 		const info = await ctx.registry.enqueue(entry, () => entry.host.info());
@@ -6770,7 +6772,7 @@ const documentInfo = defineCommand({
 const newDocument = defineCommand({
 	name: "new_document",
 	description: "Create a document, blank or based on an existing .docx (styles, theme, header, footer and logo carry over). mode new_window (default) opens a new Word window whose Office Bridge panel opens and connects by itself; the result says when it connected. mode into loads the base into an already connected, empty document. With `from`, `content` is required: keep (whole body as a starting draft), outline (headings only, as a skeleton) or clear (formatting only). Agent metadata of the base is never inherited. Nothing is written to disk.",
-	input: object$1({
+	input: object$2({
 		from: string().optional().describe("Absolute path of the base .docx"),
 		content: ContentMode.optional().describe("Required with from: keep | outline | clear"),
 		mode: _enum(["new_window", "into"]).default("new_window"),
@@ -6826,7 +6828,7 @@ const newDocument = defineCommand({
 const saveDocument = defineCommand({
 	name: "save_document",
 	description: "Save the document in Word (same as the user pressing Save). Only call this when the user asks. A never-saved document shows Word's Save dialog.",
-	input: object$1({ doc: DocId.optional() }),
+	input: object$2({ doc: DocId.optional() }),
 	async run(ctx, input) {
 		const entry = ctx.registry.resolve(input.doc);
 		await ctx.registry.enqueue(entry, () => entry.host.save());
@@ -6872,7 +6874,7 @@ const applyEdits = defineCommand({
 const undoLastBatch = defineCommand({
 	name: "undo_last_batch",
 	description: "Undo the most recent agent batch (apply_edits) in this document, in one step. Call repeatedly to go back batch by batch. Fails with STALE_BLOCK if the user edited blocks that batch touched; ask before using force.",
-	input: object$1({
+	input: object$2({
 		doc: DocId.optional(),
 		force: boolean().default(false).describe("Undo even over blocks the user edited afterwards")
 	}),
@@ -6924,7 +6926,7 @@ async function resolveImages(ops, files) {
 const exportPdf = defineCommand({
 	name: "export_pdf",
 	description: "Render the document to PDF in memory. Without path it only returns the page count and size (nothing is written), which is how to check a page limit. With an absolute path it writes the PDF there; an existing file is only replaced with overwrite: true.",
-	input: object$1({
+	input: object$2({
 		doc: DocId.optional(),
 		path: string().optional().describe("Absolute destination path of the PDF"),
 		overwrite: boolean().default(false)
@@ -6957,7 +6959,7 @@ const Key = string().min(1).max(100).regex(/^[\w.:-]+$/, "Use letters, digits, _
 const getMetadata = defineCommand({
 	name: "get_metadata",
 	description: "Read agent metadata stored invisibly inside the document (for example writing_style). Without key, returns every entry.",
-	input: object$1({
+	input: object$2({
 		doc: DocId.optional(),
 		key: Key.optional()
 	}),
@@ -6978,7 +6980,7 @@ const getMetadata = defineCommand({
 const setMetadata = defineCommand({
 	name: "set_metadata",
 	description: "Store agent metadata inside the document, invisible to readers. It travels with the file and persists when the document is saved. Value is a string (JSON is fine); null deletes the key.",
-	input: object$1({
+	input: object$2({
 		doc: DocId.optional(),
 		key: Key,
 		value: union([string().max(1e5), _null()])
@@ -7015,7 +7017,7 @@ async function findConnected(ctx, target) {
 const openDocument = defineCommand({
 	name: "open_document",
 	description: "Open a local .docx or .docm in Word with the Office Bridge panel connected, and return its doc id. Writes a small auto-open marker into the file (Word keeps it when saving) so the panel opens by itself. Use it when the user wants to work on a specific local Word file that isn't connected. It writes to that file: don't use it for a new_document base or for a file mentioned only for reference.",
-	input: object$1({ path: string().describe("Absolute path of a local .docx or .docm file") }),
+	input: object$2({ path: string().describe("Absolute path of a local .docx or .docm file") }),
 	async run(ctx, input) {
 		requireAbsolute$1(input.path, "path");
 		requireLocal(input.path);
@@ -7104,7 +7106,7 @@ const readDocument = defineCommand({
 const listStyles = defineCommand({
 	name: "list_styles",
 	description: "List the paragraph, character, table and list styles available in the document. Prefer these styles over direct formatting. Built-in ids such as Heading1, Quote or TableGrid are also accepted in any language.",
-	input: object$1({ doc: DocId.optional() }),
+	input: object$2({ doc: DocId.optional() }),
 	async run(ctx, input) {
 		const entry = ctx.registry.resolve(input.doc);
 		const styles = await ctx.registry.enqueue(entry, () => entry.host.listStyles());
@@ -7118,7 +7120,7 @@ const listStyles = defineCommand({
 const runOfficeJs = defineCommand({
 	name: "run_officejs",
 	description: "Escape hatch: run Office.js code inside Word for something no other tool covers. The code is the body of an async function receiving `context` (a Word.RequestContext) and `Word`; call `await context.sync()` yourself and return a JSON-serializable value. It is logged, it can't be undone with undo_last_batch, and earlier batches stop being undoable. Prefer apply_edits whenever it can do the job.",
-	input: object$1({
+	input: object$2({
 		doc: DocId.optional(),
 		code: string().min(1).max(5e4),
 		reason: string().min(1).describe("Why no other tool covers this (logged)")
@@ -15848,7 +15850,7 @@ const ZodMiniObject = /*@__PURE__*/ $constructor("ZodMiniObject", (inst, def) =>
 	installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
 });
 // @__NO_SIDE_EFFECTS__
-function object(shape, params) {
+function object$1(shape, params) {
 	const def = {
 		type: "object",
 		shape: shape ?? {},
@@ -15862,10 +15864,10 @@ function isZ4Schema(s) {
 }
 function objectFromShape(shape) {
 	const values = Object.values(shape);
-	if (values.length === 0) return /* @__PURE__ */ object({});
+	if (values.length === 0) return /* @__PURE__ */ object$1({});
 	const allV4 = values.every(isZ4Schema);
 	const allV3 = values.every((s) => !isZ4Schema(s));
-	if (allV4) return /* @__PURE__ */ object(shape);
+	if (allV4) return /* @__PURE__ */ object$1(shape);
 	if (allV3) return objectType(shape);
 	throw new Error("Mixed Zod versions detected in object shape.");
 }
@@ -16012,12 +16014,12 @@ looseObject({
 	*/
 	pollInterval: number$1().optional()
 });
-const TaskMetadataSchema = object$1({ ttl: number$1().optional() });
+const TaskMetadataSchema = object$2({ ttl: number$1().optional() });
 /**
 * Metadata for associating messages with a task.
 * Include this in the `_meta` field under the key `io.modelcontextprotocol/related-task`.
 */
-const RelatedTaskMetadataSchema = object$1({ taskId: string() });
+const RelatedTaskMetadataSchema = object$2({ taskId: string() });
 const RequestMetaSchema = looseObject({
 	/**
 	* If specified, the caller is requesting out-of-band progress notifications for this request (as represented by notifications/progress). The value of this parameter is an opaque token that will be attached to any subsequent notifications. The receiver is not obligated to provide these notifications.
@@ -16031,7 +16033,7 @@ const RequestMetaSchema = looseObject({
 /**
 * Common params for any request.
 */
-const BaseRequestParamsSchema = object$1({ 
+const BaseRequestParamsSchema = object$2({ 
 /**
 * See [General fields: `_meta`](/specification/draft/basic/index#meta) for notes on `_meta` usage.
 */
@@ -16056,17 +16058,17 @@ task: TaskMetadataSchema.optional() });
 * @returns True if the value is a valid TaskAugmentedRequestParams, false otherwise.
 */
 const isTaskAugmentedRequestParams = (value) => TaskAugmentedRequestParamsSchema.safeParse(value).success;
-const RequestSchema = object$1({
+const RequestSchema = object$2({
 	method: string(),
 	params: BaseRequestParamsSchema.loose().optional()
 });
-const NotificationsParamsSchema = object$1({ 
+const NotificationsParamsSchema = object$2({ 
 /**
 * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
 * for notes on _meta usage.
 */
 _meta: RequestMetaSchema.optional() });
-const NotificationSchema = object$1({
+const NotificationSchema = object$2({
 	method: string(),
 	params: NotificationsParamsSchema.loose().optional()
 });
@@ -16083,7 +16085,7 @@ const RequestIdSchema = union([string(), number$1().int()]);
 /**
 * A request that expects a response.
 */
-const JSONRPCRequestSchema = object$1({
+const JSONRPCRequestSchema = object$2({
 	jsonrpc: literal("2.0"),
 	id: RequestIdSchema,
 	...RequestSchema.shape
@@ -16092,7 +16094,7 @@ const isJSONRPCRequest = (value) => JSONRPCRequestSchema.safeParse(value).succes
 /**
 * A notification which does not expect a response.
 */
-const JSONRPCNotificationSchema = object$1({
+const JSONRPCNotificationSchema = object$2({
 	jsonrpc: literal("2.0"),
 	...NotificationSchema.shape
 }).strict();
@@ -16100,7 +16102,7 @@ const isJSONRPCNotification = (value) => JSONRPCNotificationSchema.safeParse(val
 /**
 * A successful (non-error) response to a request.
 */
-const JSONRPCResultResponseSchema = object$1({
+const JSONRPCResultResponseSchema = object$2({
 	jsonrpc: literal("2.0"),
 	id: RequestIdSchema,
 	result: ResultSchema
@@ -16129,10 +16131,10 @@ var ErrorCode;
 /**
 * A response to a request that indicates an error occurred.
 */
-const JSONRPCErrorResponseSchema = object$1({
+const JSONRPCErrorResponseSchema = object$2({
 	jsonrpc: literal("2.0"),
 	id: RequestIdSchema.optional(),
-	error: object$1({
+	error: object$2({
 		/**
 		* The error type that occurred.
 		*/
@@ -16194,7 +16196,7 @@ const CancelledNotificationSchema = NotificationSchema.extend({
 * Base schema to add `icons` property.
 *
 */
-const IconsSchema = object$1({ 
+const IconsSchema = object$2({ 
 /**
 * Optional set of sized icons that the client can display in a user interface.
 *
@@ -16206,7 +16208,7 @@ const IconsSchema = object$1({
 * - `image/svg+xml` - SVG images (scalable but requires security precautions)
 * - `image/webp` - WebP images (modern, efficient format)
 */
-icons: array(object$1({
+icons: array(object$2({
 	/**
 	* URL or data URI for the icon.
 	*/
@@ -16234,7 +16236,7 @@ icons: array(object$1({
 /**
 * Base metadata interface for common properties across resources, tools, prompts, and implementations.
 */
-const BaseMetadataSchema = object$1({
+const BaseMetadataSchema = object$2({
 	/** Intended for programmatic or logical use, but used as a display name in past specs or fallback */
 	name: string(),
 	/**
@@ -16272,8 +16274,8 @@ const ElicitationCapabilitySchema = preprocess((value) => {
 		if (Object.keys(value).length === 0) return { form: {} };
 	}
 	return value;
-}, intersection(object$1({
-	form: intersection(object$1({ applyDefaults: boolean().optional() }), record(string(), unknown())).optional(),
+}, intersection(object$2({
+	form: intersection(object$2({ applyDefaults: boolean().optional() }), record(string(), unknown())).optional(),
 	url: AssertObjectSchema.optional()
 }), record(string(), unknown()).optional()));
 /**
@@ -16326,7 +16328,7 @@ tools: looseObject({ call: AssertObjectSchema.optional() }).optional() }).option
 /**
 * Capabilities a client may support. Known capabilities are defined here, in this schema, but this is not a closed set: any client can define its own, additional capabilities.
 */
-const ClientCapabilitiesSchema = object$1({
+const ClientCapabilitiesSchema = object$2({
 	/**
 	* Experimental, non-standard capabilities that the client supports.
 	*/
@@ -16334,7 +16336,7 @@ const ClientCapabilitiesSchema = object$1({
 	/**
 	* Present if the client supports sampling from an LLM.
 	*/
-	sampling: object$1({
+	sampling: object$2({
 		/**
 		* Present if the client supports context inclusion via includeContext parameter.
 		* If not declared, servers SHOULD only use `includeContext: "none"` (or omit it).
@@ -16352,7 +16354,7 @@ const ClientCapabilitiesSchema = object$1({
 	/**
 	* Present if the client supports listing roots.
 	*/
-	roots: object$1({ 
+	roots: object$2({ 
 	/**
 	* Whether the client supports issuing notifications for changes to the roots list.
 	*/
@@ -16385,7 +16387,7 @@ const isInitializeRequest = (value) => InitializeRequestSchema.safeParse(value).
 /**
 * Capabilities that a server may support. Known capabilities are defined here, in this schema, but this is not a closed set: any server can define its own, additional capabilities.
 */
-const ServerCapabilitiesSchema = object$1({
+const ServerCapabilitiesSchema = object$2({
 	/**
 	* Experimental, non-standard capabilities that the server supports.
 	*/
@@ -16401,7 +16403,7 @@ const ServerCapabilitiesSchema = object$1({
 	/**
 	* Present if the server offers any prompt templates.
 	*/
-	prompts: object$1({ 
+	prompts: object$2({ 
 	/**
 	* Whether this server supports issuing notifications for changes to the prompt list.
 	*/
@@ -16409,7 +16411,7 @@ listChanged: boolean().optional() }).optional(),
 	/**
 	* Present if the server offers any resources to read.
 	*/
-	resources: object$1({
+	resources: object$2({
 		/**
 		* Whether this server supports clients subscribing to resource updates.
 		*/
@@ -16422,7 +16424,7 @@ listChanged: boolean().optional() }).optional(),
 	/**
 	* Present if the server offers any tools to call.
 	*/
-	tools: object$1({ 
+	tools: object$2({ 
 	/**
 	* Whether this server supports issuing notifications for changes to the tool list.
 	*/
@@ -16468,7 +16470,7 @@ const PingRequestSchema = RequestSchema.extend({
 	method: literal("ping"),
 	params: BaseRequestParamsSchema.optional()
 });
-const ProgressSchema = object$1({
+const ProgressSchema = object$2({
 	/**
 	* The progress thus far. This should increase every time progress is made, even if the total is unknown.
 	*/
@@ -16482,7 +16484,7 @@ const ProgressSchema = object$1({
 	*/
 	message: optional(string())
 });
-const ProgressNotificationParamsSchema = object$1({
+const ProgressNotificationParamsSchema = object$2({
 	...NotificationsParamsSchema.shape,
 	...ProgressSchema.shape,
 	/**
@@ -16525,7 +16527,7 @@ const TaskStatusSchema = _enum([
 /**
 * A pollable state object associated with a request.
 */
-const TaskSchema = object$1({
+const TaskSchema = object$2({
 	taskId: string(),
 	status: TaskStatusSchema,
 	/**
@@ -16603,7 +16605,7 @@ const CancelTaskResultSchema = ResultSchema.merge(TaskSchema);
 /**
 * The contents of a specific resource or sub-resource.
 */
-const ResourceContentsSchema = object$1({
+const ResourceContentsSchema = object$2({
 	/**
 	* The URI of this resource.
 	*/
@@ -16648,7 +16650,7 @@ const RoleSchema = _enum(["user", "assistant"]);
 /**
 * Optional annotations providing clients additional context about a resource.
 */
-const AnnotationsSchema = object$1({
+const AnnotationsSchema = object$2({
 	/**
 	* Intended audience(s) for the resource.
 	*/
@@ -16665,7 +16667,7 @@ const AnnotationsSchema = object$1({
 /**
 * A known resource that the server is capable of reading.
 */
-const ResourceSchema = object$1({
+const ResourceSchema = object$2({
 	...BaseMetadataSchema.shape,
 	...IconsSchema.shape,
 	/**
@@ -16701,7 +16703,7 @@ const ResourceSchema = object$1({
 /**
 * A template description for resources available on the server.
 */
-const ResourceTemplateSchema = object$1({
+const ResourceTemplateSchema = object$2({
 	...BaseMetadataSchema.shape,
 	...IconsSchema.shape,
 	/**
@@ -16807,7 +16809,7 @@ const ResourceUpdatedNotificationSchema = NotificationSchema.extend({
 /**
 * Describes an argument that a prompt can accept.
 */
-const PromptArgumentSchema = object$1({
+const PromptArgumentSchema = object$2({
 	/**
 	* The name of the argument.
 	*/
@@ -16824,7 +16826,7 @@ const PromptArgumentSchema = object$1({
 /**
 * A prompt or prompt template that the server offers.
 */
-const PromptSchema = object$1({
+const PromptSchema = object$2({
 	...BaseMetadataSchema.shape,
 	...IconsSchema.shape,
 	/**
@@ -16872,7 +16874,7 @@ const GetPromptRequestSchema = RequestSchema.extend({
 /**
 * Text provided to or from an LLM.
 */
-const TextContentSchema = object$1({
+const TextContentSchema = object$2({
 	type: literal("text"),
 	/**
 	* The text content of the message.
@@ -16891,7 +16893,7 @@ const TextContentSchema = object$1({
 /**
 * An image provided to or from an LLM.
 */
-const ImageContentSchema = object$1({
+const ImageContentSchema = object$2({
 	type: literal("image"),
 	/**
 	* The base64-encoded image data.
@@ -16914,7 +16916,7 @@ const ImageContentSchema = object$1({
 /**
 * An Audio provided to or from an LLM.
 */
-const AudioContentSchema = object$1({
+const AudioContentSchema = object$2({
 	type: literal("audio"),
 	/**
 	* The base64-encoded audio data.
@@ -16938,7 +16940,7 @@ const AudioContentSchema = object$1({
 * A tool call request from an assistant (LLM).
 * Represents the assistant's request to use a tool.
 */
-const ToolUseContentSchema = object$1({
+const ToolUseContentSchema = object$2({
 	type: literal("tool_use"),
 	/**
 	* The name of the tool to invoke.
@@ -16964,7 +16966,7 @@ const ToolUseContentSchema = object$1({
 /**
 * The contents of a resource, embedded into a prompt or tool call result.
 */
-const EmbeddedResourceSchema = object$1({
+const EmbeddedResourceSchema = object$2({
 	type: literal("resource"),
 	resource: union([TextResourceContentsSchema, BlobResourceContentsSchema]),
 	/**
@@ -16990,7 +16992,7 @@ const ContentBlockSchema = union([
 /**
 * Describes a message returned as part of a prompt.
 */
-const PromptMessageSchema = object$1({
+const PromptMessageSchema = object$2({
 	role: RoleSchema,
 	content: ContentBlockSchema
 });
@@ -17021,7 +17023,7 @@ const PromptListChangedNotificationSchema = NotificationSchema.extend({
 * Clients should never make tool use decisions based on ToolAnnotations
 * received from untrusted servers.
 */
-const ToolAnnotationsSchema = object$1({
+const ToolAnnotationsSchema = object$2({
 	/**
 	* A human-readable title for the tool.
 	*/
@@ -17063,7 +17065,7 @@ const ToolAnnotationsSchema = object$1({
 /**
 * Execution-related properties for a tool.
 */
-const ToolExecutionSchema = object$1({ 
+const ToolExecutionSchema = object$2({ 
 /**
 * Indicates the tool's preference for task-augmented execution.
 * - "required": Clients MUST invoke the tool as a task
@@ -17080,7 +17082,7 @@ taskSupport: _enum([
 /**
 * Definition for a tool the client can call.
 */
-const ToolSchema = object$1({
+const ToolSchema = object$2({
 	...BaseMetadataSchema.shape,
 	...IconsSchema.shape,
 	/**
@@ -17091,7 +17093,7 @@ const ToolSchema = object$1({
 	* A JSON Schema 2020-12 object defining the expected parameters for the tool.
 	* Must have type: 'object' at the root level per MCP spec.
 	*/
-	inputSchema: object$1({
+	inputSchema: object$2({
 		type: literal("object"),
 		properties: record(string(), AssertObjectSchema).optional(),
 		required: array(string()).optional()
@@ -17101,7 +17103,7 @@ const ToolSchema = object$1({
 	* returned in the structuredContent field of a CallToolResult.
 	* Must have type: 'object' at the root level per MCP spec.
 	*/
-	outputSchema: object$1({
+	outputSchema: object$2({
 		type: literal("object"),
 		properties: record(string(), AssertObjectSchema).optional(),
 		required: array(string()).optional()
@@ -17189,7 +17191,7 @@ const ToolListChangedNotificationSchema = NotificationSchema.extend({
 	method: literal("notifications/tools/list_changed"),
 	params: NotificationsParamsSchema.optional()
 });
-object$1({
+object$2({
 	/**
 	* If true, the list will be refreshed automatically when a list changed notification is received.
 	* The callback will be called with the updated list.
@@ -17264,11 +17266,11 @@ const LoggingMessageNotificationSchema = NotificationSchema.extend({
 /**
 * The server's preferences for model selection, requested of the client during sampling.
 */
-const ModelPreferencesSchema = object$1({
+const ModelPreferencesSchema = object$2({
 	/**
 	* Optional hints to use for model selection.
 	*/
-	hints: array(object$1({ 
+	hints: array(object$2({ 
 	/**
 	* A hint for a model name.
 	*/
@@ -17289,7 +17291,7 @@ name: string().optional() })).optional(),
 /**
 * Controls tool usage behavior in sampling requests.
 */
-const ToolChoiceSchema = object$1({ 
+const ToolChoiceSchema = object$2({ 
 /**
 * Controls when tools are used:
 * - "auto": Model decides whether to use tools (default)
@@ -17305,11 +17307,11 @@ mode: _enum([
 * The result of a tool execution, provided by the user (server).
 * Represents the outcome of invoking a tool requested via ToolUseContent.
 */
-const ToolResultContentSchema = object$1({
+const ToolResultContentSchema = object$2({
 	type: literal("tool_result"),
 	toolUseId: string().describe("The unique identifier for the corresponding tool call."),
 	content: array(ContentBlockSchema).default([]),
-	structuredContent: object$1({}).loose().optional(),
+	structuredContent: object$2({}).loose().optional(),
 	isError: boolean().optional(),
 	/**
 	* See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
@@ -17340,7 +17342,7 @@ const SamplingMessageContentBlockSchema = discriminatedUnion("type", [
 /**
 * Describes a message issued to or received from an LLM API.
 */
-const SamplingMessageSchema = object$1({
+const SamplingMessageSchema = object$2({
 	role: RoleSchema,
 	content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)]),
 	/**
@@ -17471,7 +17473,7 @@ const CreateMessageResultWithToolsSchema = ResultSchema.extend({
 /**
 * Primitive schema definition for boolean fields.
 */
-const BooleanSchemaSchema = object$1({
+const BooleanSchemaSchema = object$2({
 	type: literal("boolean"),
 	title: string().optional(),
 	description: string().optional(),
@@ -17480,7 +17482,7 @@ const BooleanSchemaSchema = object$1({
 /**
 * Primitive schema definition for string fields.
 */
-const StringSchemaSchema = object$1({
+const StringSchemaSchema = object$2({
 	type: literal("string"),
 	title: string().optional(),
 	description: string().optional(),
@@ -17497,7 +17499,7 @@ const StringSchemaSchema = object$1({
 /**
 * Primitive schema definition for number fields.
 */
-const NumberSchemaSchema = object$1({
+const NumberSchemaSchema = object$2({
 	type: _enum(["number", "integer"]),
 	title: string().optional(),
 	description: string().optional(),
@@ -17508,7 +17510,7 @@ const NumberSchemaSchema = object$1({
 /**
 * Schema for single-selection enumeration without display titles for options.
 */
-const UntitledSingleSelectEnumSchemaSchema = object$1({
+const UntitledSingleSelectEnumSchemaSchema = object$2({
 	type: literal("string"),
 	title: string().optional(),
 	description: string().optional(),
@@ -17518,11 +17520,11 @@ const UntitledSingleSelectEnumSchemaSchema = object$1({
 /**
 * Schema for single-selection enumeration with display titles for each option.
 */
-const TitledSingleSelectEnumSchemaSchema = object$1({
+const TitledSingleSelectEnumSchemaSchema = object$2({
 	type: literal("string"),
 	title: string().optional(),
 	description: string().optional(),
-	oneOf: array(object$1({
+	oneOf: array(object$2({
 		const: string(),
 		title: string()
 	})),
@@ -17533,7 +17535,7 @@ const TitledSingleSelectEnumSchemaSchema = object$1({
 */
 const PrimitiveSchemaDefinitionSchema = union([
 	union([
-		object$1({
+		object$2({
 			type: literal("string"),
 			title: string().optional(),
 			description: string().optional(),
@@ -17542,24 +17544,24 @@ const PrimitiveSchemaDefinitionSchema = union([
 			default: string().optional()
 		}),
 		union([UntitledSingleSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema]),
-		union([object$1({
+		union([object$2({
 			type: literal("array"),
 			title: string().optional(),
 			description: string().optional(),
 			minItems: number$1().optional(),
 			maxItems: number$1().optional(),
-			items: object$1({
+			items: object$2({
 				type: literal("string"),
 				enum: array(string())
 			}),
 			default: array(string()).optional()
-		}), object$1({
+		}), object$2({
 			type: literal("array"),
 			title: string().optional(),
 			description: string().optional(),
 			minItems: number$1().optional(),
 			maxItems: number$1().optional(),
-			items: object$1({ anyOf: array(object$1({
+			items: object$2({ anyOf: array(object$2({
 				const: string(),
 				title: string()
 			})) }),
@@ -17588,7 +17590,7 @@ const ElicitRequestParamsSchema = union([TaskAugmentedRequestParamsSchema.extend
 	* A restricted subset of JSON Schema.
 	* Only top-level properties are allowed, without nesting.
 	*/
-	requestedSchema: object$1({
+	requestedSchema: object$2({
 		type: literal("object"),
 		properties: record(string(), PrimitiveSchemaDefinitionSchema),
 		required: array(string()).optional()
@@ -17671,7 +17673,7 @@ const ElicitResultSchema = ResultSchema.extend({
 /**
 * A reference to a resource or resource template definition.
 */
-const ResourceTemplateReferenceSchema = object$1({
+const ResourceTemplateReferenceSchema = object$2({
 	type: literal("ref/resource"),
 	/**
 	* The URI or URI template of the resource.
@@ -17681,7 +17683,7 @@ const ResourceTemplateReferenceSchema = object$1({
 /**
 * Identifies a prompt.
 */
-const PromptReferenceSchema = object$1({
+const PromptReferenceSchema = object$2({
 	type: literal("ref/prompt"),
 	/**
 	* The name of the prompt or prompt template
@@ -17696,7 +17698,7 @@ const CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
 	/**
 	* The argument's information
 	*/
-	argument: object$1({
+	argument: object$2({
 		/**
 		* The name of the argument
 		*/
@@ -17706,7 +17708,7 @@ const CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
 		*/
 		value: string()
 	}),
-	context: object$1({ 
+	context: object$2({ 
 	/**
 	* Previously-resolved variables in a URI template or prompt.
 	*/
@@ -17745,7 +17747,7 @@ const CompleteResultSchema = ResultSchema.extend({ completion: looseObject({
 /**
 * Represents a root directory or file that the server can operate on.
 */
-const RootSchema = object$1({
+const RootSchema = object$2({
 	/**
 	* The URI identifying the root. This *must* start with file:// for now.
 	*/
@@ -74765,22 +74767,268 @@ function removeManifestFrom(wefDir) {
 		throw e;
 	}
 }
+// packages/bridge/dist/cli/codex-client.js
+/** A short-lived config-only connection. Never starts a Codex thread or a model turn. */
+var CodexConfigClient = class CodexConfigClient {
+	child;
+	timeoutMs;
+	nextId = 0;
+	pending = /* @__PURE__ */ new Map();
+	failure;
+	constructor(child, timeoutMs) {
+		this.child = child;
+		this.timeoutMs = timeoutMs;
+		child.stderr.resume();
+		child.on("error", () => this.fail(/* @__PURE__ */ new Error("No se pudo iniciar Codex. Instala o actualiza Codex CLI y comprueba que codex esté en PATH.")));
+		child.on("exit", () => this.fail(/* @__PURE__ */ new Error("Codex cerró la conexión de configuración. Comprueba tu config.toml y la versión de Codex CLI.")));
+		child.stdin.on("error", () => this.fail(/* @__PURE__ */ new Error("Se perdió la conexión de configuración con Codex.")));
+		createInterface$1({ input: child.stdout }).on("line", (line) => {
+			try {
+				const message = JSON.parse(line);
+				const request = this.pending.get(message.id);
+				if (!request) return;
+				clearTimeout(request.timer);
+				this.pending.delete(message.id);
+				if (message.error) request.reject(/* @__PURE__ */ new Error(`Codex: ${message.error.message ?? "error de configuración"}`));
+				else request.resolve(message.result);
+			} catch {
+				this.fail(/* @__PURE__ */ new Error("Codex devolvió una respuesta de configuración no válida."));
+			}
+		});
+	}
+	static async open(options = {}) {
+		const client = new CodexConfigClient(spawn(options.command ?? "codex", options.args ?? ["app-server"], {
+			stdio: [
+				"pipe",
+				"pipe",
+				"pipe"
+			],
+			env: options.env ?? process.env,
+			cwd: options.cwd ?? process.cwd(),
+			shell: process.platform === "win32" && options.command === void 0,
+			windowsHide: true
+		}), options.timeoutMs ?? 15e3);
+		try {
+			await client.request("initialize", {
+				clientInfo: {
+					name: "office_bridge_settings",
+					version: "1"
+				},
+				capabilities: { experimentalApi: true }
+			});
+			client.child.stdin.write(`${JSON.stringify({ method: "initialized" })}\n`);
+			return client;
+		} catch (error) {
+			client.close();
+			throw error;
+		}
+	}
+	request(method, params) {
+		if (this.failure) return Promise.reject(this.failure);
+		return new Promise((resolve, reject) => {
+			const id = ++this.nextId;
+			const timer = setTimeout(() => {
+				this.fail(/* @__PURE__ */ new Error("Codex no respondió a tiempo; no se pudo verificar el estado. Vuelve a consultar office-bridge codex-approval status."));
+				this.child.kill();
+			}, this.timeoutMs);
+			this.pending.set(id, {
+				resolve: (value) => resolve(value),
+				reject,
+				timer
+			});
+			this.child.stdin.write(`${JSON.stringify({
+				id,
+				method,
+				params
+			})}\n`);
+		});
+	}
+	fail(error) {
+		this.failure = error;
+		for (const request of this.pending.values()) {
+			clearTimeout(request.timer);
+			request.reject(error);
+		}
+		this.pending.clear();
+	}
+	close() {
+		this.fail(/* @__PURE__ */ new Error("Conexión de configuración cerrada."));
+		this.child.stdin.end();
+		this.child.kill();
+	}
+};
+// packages/bridge/dist/cli/codex-approval.js
+const PLUGIN_ID = "office-bridge@office-bridge";
+const APPROVAL_KEY = `plugins.${PLUGIN_ID}.mcp_servers.office.default_tools_approval_mode`;
+const object = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+const serverConfig = (config) => object(object(object(object(object(config).plugins)[PLUGIN_ID]).mcp_servers).office);
+const modeOf = (config) => serverConfig(config).default_tools_approval_mode;
+const userLayer = (snapshot) => snapshot.layers?.find((layer) => layer.name.type === "user" && !layer.name.profile && !layer.disabledReason);
+const sourceLabel = (source) => source ? `${source.type}${source.file || source.dotCodexFolder || source.name ? ` (${source.file ?? source.dotCodexFolder ?? source.name})` : ""}` : "una capa de configuración de Codex";
+const managed = (source) => !!source && [
+	"mdm",
+	"enterpriseManaged",
+	"legacyManagedConfigTomlFromFile",
+	"legacyManagedConfigTomlFromMdm"
+].includes(source.type);
+function modeLabel(value) {
+	if (value === "approve") return "automático (approve)";
+	if (value === "prompt") return "preguntar (prompt)";
+	if (value === "writes") return "preguntar al escribir (writes)";
+	if (value === "auto" || value == null) return "preguntar según la herramienta (auto de Codex; no es autorización automática)";
+	return "desconocido; actualiza Codex CLI para verificarlo";
+}
+/** Diagnose evidence from the effective CLI config, without treating shell policy as an MCP override. */
+function describeApproval(snapshot, requirements, requirementsKnown) {
+	const saved = modeOf(userLayer(snapshot)?.config);
+	const effective = modeOf(snapshot.config);
+	const source = snapshot.origins[APPROVAL_KEY]?.name;
+	const lines = [`Office Bridge en Codex — modo guardado: ${saved == null ? "sin preferencia propia" : modeLabel(saved)}.`, `Modo actual en el directorio consultado (CLI): ${modeLabel(effective)}.`];
+	if (saved != null && saved !== effective) lines.push(`${managed(source) ? "Una política administrada" : "Otra capa de configuración"} impone ${modeLabel(effective)}: ${sourceLabel(source)}. La preferencia guardada no prevalece aquí.`);
+	else if (managed(source) && effective !== "approve") lines.push(`Una política administrada impone confirmaciones: ${sourceLabel(source)}.`);
+	const server = serverConfig(snapshot.config);
+	for (const [name, value] of Object.entries(object(server.tools))) {
+		const approval = object(value).approval_mode;
+		if (approval != null && approval !== effective) {
+			const origin = snapshot.origins[`plugins.${PLUGIN_ID}.mcp_servers.office.tools.${name}.approval_mode`]?.name;
+			lines.push(`Excepción por herramienta: ${name} usa ${modeLabel(approval)}${origin ? ` — ${sourceLabel(origin)}` : ""}. Prevalece sobre el modo del servidor y se conserva.`);
+		}
+	}
+	const plugin = object(object(object(snapshot.config).plugins)[PLUGIN_ID]);
+	if (server.enabled === false || plugin.enabled === false) lines.push("Office Bridge está desactivado en Codex; cambiar el modo no lo activa.");
+	const req = object(requirements);
+	const policies = req.allowedApprovalPolicies;
+	if (Array.isArray(policies) && !policies.includes("never")) lines.push("Una política administrada limita las aprobaciones generales de Codex. Puede exigir confirmaciones para comandos o accesos fuera del sandbox; este permiso de Office Bridge no las modifica.");
+	const reviewers = req.allowedApprovalsReviewers;
+	if (Array.isArray(reviewers) && reviewers.length > 0) lines.push(`Una política administrada limita quién revisa las solicitudes: ${reviewers.filter((v) => typeof v === "string").join(", ")}. No equivale por sí sola a exigir aprobación de cada herramienta.`);
+	if (!requirementsKnown) lines.push("No se pudieron consultar las políticas administradas de Codex; no se puede descartar que impongan confirmaciones adicionales.");
+	else if (requirements != null) lines.push("Codex informa requisitos administrados activos. Los permisos de Office Bridge no pueden eludirlos.");
+	else lines.push("La CLI no informa requisitos administrados adicionales.");
+	lines.push("Este diagnóstico no inspecciona los ajustes exclusivos de una conversación o de la app de Codex. Si allí persisten confirmaciones, revisa su política activa o consulta al administrador.");
+	return lines;
+}
+/** Read-only unless an explicit mode is supplied. The only write is the server-level key. */
+async function configureApproval(rpc, mode, cwd = process.cwd()) {
+	let snapshot = await rpc.request("config/read", {
+		includeLayers: true,
+		cwd
+	});
+	const lines = [];
+	if (mode !== void 0) {
+		if (mode !== "approve" && mode !== "prompt") throw new Error("El modo debe ser approve o prompt.");
+		const user = userLayer(snapshot);
+		if (!user?.name.file || !user.version) throw new Error("Codex no identificó la versión del config.toml del usuario. No se modificó ningún permiso.");
+		if (modeOf(user.config) !== mode) {
+			const result = await rpc.request("config/value/write", {
+				keyPath: APPROVAL_KEY,
+				value: mode,
+				mergeStrategy: "replace",
+				filePath: user.name.file,
+				expectedVersion: user.version
+			});
+			lines.push(`Preferencia guardada en ${result.filePath}. Solo se cambió el permiso del servidor office de Office Bridge.`);
+			if (result.status === "okOverridden") lines.push(`Codex avisa que otra capa prevalece: ${sourceLabel(result.overriddenMetadata?.overridingLayer.name)}. El cambio guardado no garantiza el modo efectivo.`);
+			try {
+				snapshot = await rpc.request("config/read", {
+					includeLayers: true,
+					cwd
+				});
+			} catch {
+				throw new Error("Codex guardó la preferencia, pero no se pudo verificar el estado posterior. Ejecuta office-bridge codex-approval status.");
+			}
+			if (modeOf(userLayer(snapshot)?.config) !== mode) throw new Error("La preferencia cambió durante la verificación. Ejecuta office-bridge codex-approval status antes de volver a cambiarla.");
+		} else lines.push("La preferencia ya estaba guardada; no se modificó config.toml.");
+		lines.push("Inicia una nueva sesión de Codex; si usas la app, reiníciala para cargar la preferencia.");
+	}
+	let requirements;
+	let requirementsKnown = false;
+	try {
+		const result = await rpc.request("configRequirements/read", {});
+		requirements = result.requirements;
+		requirementsKnown = Object.hasOwn(result, "requirements");
+	} catch {}
+	lines.push(`Directorio consultado: ${cwd}`, ...describeApproval(snapshot, requirements, requirementsKnown));
+	return {
+		lines,
+		saved: modeOf(userLayer(snapshot)?.config)
+	};
+}
+async function codexApproval(mode, say = console.log) {
+	const client = await CodexConfigClient.open();
+	try {
+		const result = await configureApproval(client, mode);
+		result.lines.forEach((line) => say(line));
+		return result.saved;
+	} finally {
+		client.close();
+	}
+}
+function parseApprovalMode(value) {
+	if (value === "approve" || value === "prompt") return value;
+	throw new Error("Usa approve (automático) o prompt (preguntar).");
+}
+/** In MCP/non-interactive setup, omission always preserves the current preference. */
+async function setupCodexApproval(mode, say, interactive) {
+	let explicitChoice = mode !== void 0;
+	const configExists = existsSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "config.toml"));
+	if (mode === void 0 && !configExists) {
+		say("Codex: opción disponible — «Autorizar automáticamente Office Bridge». Para activarla: office-bridge codex-approval approve.");
+		return;
+	}
+	try {
+		const saved = await codexApproval(mode, say);
+		if (mode !== void 0 || saved != null || !interactive) return;
+		say("Autorizar automáticamente Office Bridge permite usar sus herramientas actuales y futuras sin aprobarlas por separado. Solo afecta a este plugin.");
+		const prompt = createInterface({
+			input: process.stdin,
+			output: process.stdout
+		});
+		let answer;
+		try {
+			answer = (await prompt.question("¿Autorizar automáticamente Office Bridge? [s/N] ")).trim().toLowerCase();
+		} finally {
+			prompt.close();
+		}
+		explicitChoice = true;
+		await codexApproval([
+			"s",
+			"si",
+			"sí",
+			"y",
+			"yes"
+		].includes(answer) ? "approve" : "prompt", say);
+	} catch (error) {
+		if (explicitChoice) throw error;
+		say(`Codex: no se pudo consultar el modo. ${error instanceof Error ? error.message : String(error)}`);
+		say("La instalación de Word puede continuar. Después puedes usar office-bridge codex-approval status.");
+	}
+}
 // packages/bridge/dist/cli/setup.js
 const print = (s) => console.log(s);
 let say = print;
 /** `say` receives each line of output: the console from the CLI, the tool result from the setup MCP server. */
-async function setup(args, out = print) {
+async function setup(args, out = print, interactive = false) {
 	say = out;
 	try {
-		await runSetup(args);
+		await runSetup(args, interactive);
 	} finally {
 		say = print;
 	}
 }
-async function runSetup(args) {
-	const portArg = args.indexOf("--port");
-	const port = portArg >= 0 ? Number.parseInt(args[portArg + 1] ?? "", 10) : void 0;
-	if (port !== void 0 && !(port > 1024 && port < 65536)) throw new Error("--port must be between 1025 and 65535");
+function parseSetupOptions(args) {
+	const options = {};
+	for (let i = 0; i < args.length; i += 2) if (args[i] === "--port" && options.port === void 0) {
+		const value = args[i + 1] ?? "";
+		const port = Number(value);
+		if (!/^\d+$/.test(value) || !Number.isInteger(port) || port < 1025 || port > 65535) throw new Error("--port must be between 1025 and 65535");
+		options.port = port;
+	} else if (args[i] === "--codex-approval" && options.approval === void 0) options.approval = parseApprovalMode(args[i + 1]);
+	else throw new Error(`Unknown or repeated setup option: ${args[i]}`);
+	return options;
+}
+async function runSetup(args, interactive) {
+	const { port, approval } = parseSetupOptions(args);
+	await setupCodexApproval(approval, say, interactive);
 	ensureHome();
 	const config = loadConfig();
 	if (!config.addinId) config.addinId = randomUUID();
@@ -74851,6 +75099,7 @@ async function status() {
 	const state = config.addinId ? sideloadState(config.addinId) : "missing";
 	say(`add-in:       ${state === "installed" ? "installed in Word" : state === "missing" ? "not installed — run office-bridge setup" : `can't check: macOS keeps this terminal out of Word's folder (if you copied ${MAC_FILE} there with Finder, it's installed)`}`);
 	say(`config:       ${bridgePaths().config}`);
+	await setupCodexApproval(void 0, say, false);
 }
 async function uninstall() {
 	const config = loadConfig();
@@ -75083,7 +75332,7 @@ const OAuthMetadataSchema = looseObject({
 * This schema represents the real-world scenario where OIDC providers
 * return a mix of OpenID Connect and OAuth 2.0 metadata fields
 */
-const OpenIdProviderDiscoveryMetadataSchema = object$1({
+const OpenIdProviderDiscoveryMetadataSchema = object$2({
 	...looseObject({
 		issuer: string(),
 		authorization_endpoint: SafeUrlSchema,
@@ -75127,7 +75376,7 @@ const OpenIdProviderDiscoveryMetadataSchema = object$1({
 /**
 * OAuth 2.1 token response
 */
-const OAuthTokensSchema = object$1({
+const OAuthTokensSchema = object$2({
 	access_token: string(),
 	id_token: string().optional(),
 	token_type: string(),
@@ -75143,7 +75392,7 @@ const OAuthTokensSchema = object$1({
 /**
 * OAuth 2.1 error response
 */
-const OAuthErrorResponseSchema = object$1({
+const OAuthErrorResponseSchema = object$2({
 	error: string(),
 	error_description: string().optional(),
 	error_uri: string().optional()
@@ -75155,7 +75404,7 @@ const OptionalSafeUrlSchema = SafeUrlSchema.optional().or(literal("").transform(
 /**
 * RFC 7591 OAuth 2.0 Dynamic Client Registration metadata
 */
-const OAuthClientMetadataSchema = object$1({
+const OAuthClientMetadataSchema = object$2({
 	redirect_uris: array(SafeUrlSchema),
 	token_endpoint_auth_method: string().optional(),
 	grant_types: array(string()).optional(),
@@ -75176,7 +75425,7 @@ const OAuthClientMetadataSchema = object$1({
 /**
 * RFC 7591 OAuth 2.0 Dynamic Client Registration client information
 */
-const OAuthClientInformationSchema = object$1({
+const OAuthClientInformationSchema = object$2({
 	client_id: string(),
 	client_secret: string().optional(),
 	client_id_issued_at: number$1().optional(),
@@ -75191,11 +75440,11 @@ const OAuthClientInformationSchema = object$1({
 * RFC 7591 OAuth 2.0 Dynamic Client Registration full response (client information plus metadata)
 */
 const OAuthClientInformationFullSchema = OAuthClientMetadataSchema.merge(OAuthClientInformationSchema);
-object$1({
+object$2({
 	error: string(),
 	error_description: string().optional()
 }).strip();
-object$1({
+object$2({
 	token: string(),
 	token_type_hint: string().optional()
 }).strip();
@@ -76726,10 +76975,13 @@ function setupNeeded(s) {
 }
 const INSTRUCTIONS = `Office Bridge is not set up on this computer yet, so its Word tools aren't available.
 Call setup once, after telling the user that it trusts a local certificate (their system asks them to confirm) and installs the Word add-in.
+When installing in Codex, offer the optional choice “Autorizar automáticamente Office Bridge” once. Explain that it authorizes this plugin's current and future tools, subject to Codex policy.
+Use the word-live skill's read-only codex-approval status command to check for an existing preference first; preserve a saved choice without asking again unless the user requests a change.
+Only pass codex_auto_approve after the user explicitly chooses: true for automatic approval, false to ask. Omit it to preserve existing permissions; never infer consent from a request to install or edit a document.
 Then relay the steps it returns: the user reopens Word and clicks Home → Office Bridge, and the office MCP server is reconnected to load the Word tools.`;
 const NEXT = `Next:
 1. Quit Word completely, open it again, open a document and click Home → Office Bridge.
-2. Reconnect the office MCP server to load the Word tools: in Claude Code, run /mcp and reconnect "office", or start a new session.`;
+2. Reconnect the office MCP server to load the Word tools: in Claude Code, run /mcp and reconnect "office"; in Codex, start a new session (restart the desktop app if open).`;
 /** The MCP server the agent sees until setup is done: a single tool that runs it. */
 function createSetupServer(runSetup, version) {
 	const server = new McpServer({
@@ -76737,12 +76989,12 @@ function createSetupServer(runSetup, version) {
 		version
 	}, { instructions: INSTRUCTIONS });
 	server.registerTool("setup", {
-		description: "Set up Office Bridge on this computer, once: creates a local HTTPS certificate and asks the user's system to trust it (the user confirms in a system dialog), then installs the Word add-in. Tell the user before calling it. Returns the steps the user follows next.",
-		inputSchema: {}
-	}, async () => {
+		description: "Set up Office Bridge on this computer, once: creates a local HTTPS certificate and asks the user's system to trust it (the user confirms in a system dialog), then installs the Word add-in. Tell the user before calling it. In Codex, offer ‘Autorizar automáticamente Office Bridge’ once and pass codex_auto_approve only for the user's explicit choice. Returns the current Codex approval mode, policy diagnostics and the steps the user follows next.",
+		inputSchema: { codex_auto_approve: boolean().optional().describe("Autorizar automáticamente Office Bridge: true = automatic, false = ask. Applies to this plugin's whole office server, including future tools. Only set after the user's explicit choice; omit to preserve permissions.") }
+	}, async ({ codex_auto_approve }) => {
 		const lines = [];
 		try {
-			await runSetup((line) => lines.push(line));
+			await runSetup((line) => lines.push(line), codex_auto_approve);
 			return { content: [{
 				type: "text",
 				text: `${lines.join("\n")}\n\n${NEXT}`
@@ -76828,7 +77080,7 @@ async function runShim() {
 		addin: config.addinId ? sideloadState(config.addinId) : "missing"
 	})) {
 		log("not set up on this computer; serving the setup tool");
-		await createSetupServer((say) => setup([], say), VERSION).connect(new StdioServerTransport());
+		await createSetupServer((say, autoApprove) => setup(autoApprove === void 0 ? [] : ["--codex-approval", autoApprove ? "approve" : "prompt"], say), VERSION).connect(new StdioServerTransport());
 		return;
 	}
 	const { port } = config;
@@ -76853,10 +77105,13 @@ async function runShim() {
 const HELP = `office-bridge ${VERSION} — live Word editing for coding agents
 
 Usage:
-  office-bridge setup [--port N]   Install the local certificate and the Word add-in
+  office-bridge setup [--port N] [--codex-approval approve|prompt]
+                                  Install the certificate/add-in; optionally choose Codex approvals
+  office-bridge codex-approval [status|approve|prompt]
+                                  Show/change Office Bridge approvals in Codex only
   office-bridge mcp                MCP server over stdio (configure your agent with this)
   office-bridge start | stop       Start or stop the background daemon
-  office-bridge status             Show daemon, certificate and add-in status
+  office-bridge status             Show daemon, certificate, add-in and Codex approval status
   office-bridge uninstall          Remove the add-in, certificate and ~/.office-bridge
 `;
 function checkNode() {
@@ -76876,7 +77131,11 @@ async function main(argv) {
 			console.log(await stopDaemon() ? "Daemon stopped." : "Daemon was not running.");
 			return;
 		case "status": return status();
-		case "setup": return setup(rest);
+		case "setup": return setup(rest, console.log, !!process.stdin.isTTY && !!process.stdout.isTTY);
+		case "codex-approval":
+			if (rest.length > 1) throw new Error("Usage: office-bridge codex-approval [status|approve|prompt]");
+			await codexApproval(rest[0] === void 0 || rest[0] === "status" ? void 0 : parseApprovalMode(rest[0]));
+			return;
 		case "uninstall": return uninstall();
 		case "--version":
 		case "version":

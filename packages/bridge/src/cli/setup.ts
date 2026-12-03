@@ -8,24 +8,39 @@ import { health, stopDaemon } from "./daemon-control.js";
 import { renderManifest } from "./manifest.js";
 import { MANIFEST_TEMPLATE, VERSION } from "./paths.js";
 import { MAC_FILE, MAC_WORD_DOCUMENTS, SideloadBlocked, sideload, sideloadState, unsideload } from "./sideload.js";
+import { parseApprovalMode, setupCodexApproval, type ApprovalMode } from "./codex-approval.js";
 
 const print = (s: string) => console.log(s);
 let say = print;
 
 /** `say` receives each line of output: the console from the CLI, the tool result from the setup MCP server. */
-export async function setup(args: string[], out: (line: string) => void = print): Promise<void> {
+export async function setup(args: string[], out: (line: string) => void = print, interactive = false): Promise<void> {
   say = out;
   try {
-    await runSetup(args);
+    await runSetup(args, interactive);
   } finally {
     say = print;
   }
 }
 
-async function runSetup(args: string[]): Promise<void> {
-  const portArg = args.indexOf("--port");
-  const port = portArg >= 0 ? Number.parseInt(args[portArg + 1] ?? "", 10) : undefined;
-  if (port !== undefined && !(port > 1024 && port < 65536)) throw new Error("--port must be between 1025 and 65535");
+export function parseSetupOptions(args: string[]): { port?: number; approval?: ApprovalMode } {
+  const options: { port?: number; approval?: ApprovalMode } = {};
+  for (let i = 0; i < args.length; i += 2) {
+    if (args[i] === "--port" && options.port === undefined) {
+      const value = args[i + 1] ?? "";
+      const port = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isInteger(port) || port < 1025 || port > 65535) throw new Error("--port must be between 1025 and 65535");
+      options.port = port;
+    } else if (args[i] === "--codex-approval" && options.approval === undefined) {
+      options.approval = parseApprovalMode(args[i + 1]);
+    } else throw new Error(`Unknown or repeated setup option: ${args[i]}`);
+  }
+  return options;
+}
+
+async function runSetup(args: string[], interactive: boolean): Promise<void> {
+  const { port, approval } = parseSetupOptions(args);
+  await setupCodexApproval(approval, say, interactive);
 
   ensureHome();
   const config = loadConfig();
@@ -116,6 +131,7 @@ export async function status(): Promise<void> {
     }`,
   );
   say(`config:       ${bridgePaths().config}`);
+  await setupCodexApproval(undefined, say, false);
 }
 
 export async function uninstall(): Promise<void> {

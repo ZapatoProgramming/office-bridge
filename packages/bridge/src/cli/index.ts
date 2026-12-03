@@ -3,14 +3,18 @@ import { ensureDaemon, runDaemon, stopDaemon } from "./daemon-control.js";
 import { VERSION } from "./paths.js";
 import { setup, status, uninstall } from "./setup.js";
 import { runShim } from "./shim.js";
+import { codexApproval, parseApprovalMode } from "./codex-approval.js";
 
 const HELP = `office-bridge ${VERSION} — live Word editing for coding agents
 
 Usage:
-  office-bridge setup [--port N]   Install the local certificate and the Word add-in
+  office-bridge setup [--port N] [--codex-approval approve|prompt]
+                                  Install the certificate/add-in; optionally choose Codex approvals
+  office-bridge codex-approval [status|approve|prompt]
+                                  Show/change Office Bridge approvals in Codex only
   office-bridge mcp                MCP server over stdio (configure your agent with this)
   office-bridge start | stop       Start or stop the background daemon
-  office-bridge status             Show daemon, certificate and add-in status
+  office-bridge status             Show daemon, certificate, add-in and Codex approval status
   office-bridge uninstall          Remove the add-in, certificate and ~/.office-bridge
 `;
 
@@ -38,7 +42,11 @@ async function main(argv: string[]): Promise<void> {
     case "status":
       return status();
     case "setup":
-      return setup(rest);
+      return setup(rest, console.log, !!process.stdin.isTTY && !!process.stdout.isTTY);
+    case "codex-approval":
+      if (rest.length > 1) throw new Error("Usage: office-bridge codex-approval [status|approve|prompt]");
+      await codexApproval(rest[0] === undefined || rest[0] === "status" ? undefined : parseApprovalMode(rest[0]));
+      return;
     case "uninstall":
       return uninstall();
     case "--version":
